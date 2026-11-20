@@ -1,0 +1,10 @@
+[package]
+name = "axion-proto"
+version.workspace = true
+edition.workspace = true
+description = "Wire protocol shared by axiond, Axion.app, axion CLI, and Flux browser bridge"
+
+[dependencies]
+axion-vault = { path = "../axion-vault" }
+serde.workspace = true
+serde_json.workspace = true

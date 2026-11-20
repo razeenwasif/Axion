@@ -1,0 +1,15 @@
+[package]
+name = "axion-cli"
+version.workspace = true
+edition.workspace = true
+description = "Command-line client for Axion vault daemon"
+
+[[bin]]
+name = "axion"
+path = "src/main.rs"
+
+[dependencies]
+axion-proto = { path = "../axion-proto" }
+axion-vault = { path = "../axion-vault" }
+serde.workspace = true
+serde_json.workspace = true

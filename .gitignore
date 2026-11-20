@@ -1,0 +1,8 @@
+/target/
+/apps/Axion.xcodeproj/
+/apps/DerivedData/
+/apps/AxionKit/.build/
+/apps/AxionKit/.swiftpm/
+/dist/
+.DS_Store
+*.swp

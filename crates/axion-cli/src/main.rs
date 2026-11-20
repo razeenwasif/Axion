@@ -1,0 +1,233 @@
+//! `axion` — CLI client for `axiond` (`~/.axion/axiond.sock`).
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+
+use axion_proto::{
+    FluxBridgeStatus, FluxSyncResult, ItemSummary, Method, RpcRequest, RpcResponse, SyncResult,
+    SyncStatus, VaultStatus,
+};
+use axion_vault::generator::{GeneratedSecret, PassphraseOptions, PasswordOptions};
+use axion_vault::health::HealthReport;
+use axion_vault::totp::TotpCode;
+use axion_vault::VaultItem;
+
+fn socket_path() -> PathBuf {
+    if let Ok(p) = std::env::var("AXION_SOCKET") {
+        return PathBuf::from(p);
+    }
+    let home = std::env::var_os("AXION_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".axion")
+        });
+    home.join("axiond.sock")
+}
+
+fn call<T: serde::de::DeserializeOwned>(method: Method) -> Result<T, String> {
+    let sock = socket_path();
+    let mut stream = UnixStream::connect(&sock)
+        .map_err(|e| format!("cannot connect to {} ({e}) — is axiond running?", sock.display()))?;
+    let req = RpcRequest { id: 1, method };
+    let mut line = serde_json::to_string(&req).map_err(|e| e.to_string())?;
+    line.push('\n');
+    stream.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+    stream.flush().map_err(|e| e.to_string())?;
+
+    let mut reader = BufReader::new(stream);
+    let mut reply = String::new();
+    reader.read_line(&mut reply).map_err(|e| e.to_string())?;
+    let resp: RpcResponse = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "unknown daemon error".into()));
+    }
+    let val = resp.result.unwrap_or(serde_json::Value::Null);
+    serde_json::from_value(val).map_err(|e| e.to_string())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
+        print_help();
+        return;
+    }
+
+    let res: Result<(), String> = match args[0].as_str() {
+        "status" => {
+            let st: VaultStatus = unwrap_or_exit(call(Method::Status));
+            let sync: SyncStatus = unwrap_or_exit(call(Method::SyncStatus));
+            let flux: FluxBridgeStatus = unwrap_or_exit(call(Method::FluxBridgeStatus));
+            println!("Axion Vault ({})", st.device_name);
+            println!("  State:      {}", if st.locked { "locked" } else { "unlocked" });
+            println!("  Protection: {} ({})", st.protection, st.key_source);
+            println!("  Items:      {} ({} logins, {} in trash)", st.total_items, st.login_count, st.trashed_items);
+            println!(
+                "  Sync:       {} ({})",
+                if sync.peer_online {
+                    if sync.in_sync { "in sync" } else { "peer online" }
+                } else if sync.peer_url.is_some() {
+                    "peer offline"
+                } else {
+                    "standalone"
+                },
+                sync.peer_name
+                    .as_deref()
+                    .or(sync.peer_url.as_deref())
+                    .unwrap_or("no peer")
+            );
+            println!(
+                "  Flux:       {} (vault logins: {})",
+                if flux.flux_vault_present { "detected" } else { "not found" },
+                flux.flux_login_count
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "locked/unknown".into())
+            );
+            Ok(())
+        }
+        "list" | "ls" => {
+            let query = args.get(1).map(|s| s.to_lowercase());
+            let items: Vec<ItemSummary> = unwrap_or_exit(call(Method::ListItems { include_trashed: false }));
+            for it in items {
+                if let Some(q) = &query {
+                    if !it.title.to_lowercase().contains(q)
+                        && !it.subtitle.to_lowercase().contains(q)
+                        && !it.tags.iter().any(|t| t.to_lowercase().contains(q))
+                    {
+                        continue;
+                    }
+                }
+                let fav = if it.favorite { "★" } else { " " };
+                let totp = if it.has_totp { " [2FA]" } else { "" };
+                println!("{fav} {:<14} {:<28} {}{}", format!("{:?}", it.kind), it.title, it.subtitle, totp);
+            }
+            Ok(())
+        }
+        "get" => {
+            let needle = args.get(1).ok_or("usage: axion get <id-or-title>").map_err(String::from);
+            let needle = unwrap_or_exit(needle);
+            let items: Vec<ItemSummary> = unwrap_or_exit(call(Method::ListItems { include_trashed: false }));
+            let found = items
+                .into_iter()
+                .find(|i| i.id == *needle || i.title.eq_ignore_ascii_case(needle))
+                .ok_or_else(|| format!("no item matching '{needle}'"));
+            let found = unwrap_or_exit(found);
+            let item: VaultItem = unwrap_or_exit(call(Method::GetItem { id: found.id }));
+            println!("{}", serde_json::to_string_pretty(&item).unwrap());
+            Ok(())
+        }
+        "totp" => {
+            let needle = unwrap_or_exit(args.get(1).ok_or("usage: axion totp <id-or-title>").map_err(String::from));
+            let items: Vec<ItemSummary> = unwrap_or_exit(call(Method::ListItems { include_trashed: false }));
+            let found = unwrap_or_exit(
+                items
+                    .into_iter()
+                    .find(|i| i.id == *needle || i.title.eq_ignore_ascii_case(needle))
+                    .ok_or_else(|| format!("no item matching '{needle}'")),
+            );
+            let code: TotpCode = unwrap_or_exit(call(Method::GetTotp { id: found.id }));
+            println!("{} ({}s remaining)", code.code, code.remaining);
+            Ok(())
+        }
+        "gen" | "generate" => {
+            let is_phrase = args.iter().any(|a| a == "--passphrase" || a == "-p");
+            let sec: GeneratedSecret = if is_phrase {
+                unwrap_or_exit(call(Method::GeneratePassphrase {
+                    options: PassphraseOptions::default(),
+                }))
+            } else {
+                let len = args
+                    .iter()
+                    .position(|a| a == "--length" || a == "-l")
+                    .and_then(|i| args.get(i + 1))
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(22);
+                unwrap_or_exit(call(Method::GeneratePassword {
+                    options: PasswordOptions {
+                        length: len,
+                        ..Default::default()
+                    },
+                }))
+            };
+            println!("{}", sec.value);
+            eprintln!("({:.1} bits · {:?})", sec.strength.entropy_bits, sec.strength.tier);
+            Ok(())
+        }
+        "health" => {
+            let rep: HealthReport = unwrap_or_exit(call(Method::HealthAudit));
+            println!("Vault Health Score: {}/100", rep.score);
+            println!(
+                "  Weak: {}  Reused: {}  Missing 2FA: {}  Expiring: {}  Old: {}",
+                rep.weak_count, rep.reused_count, rep.missing_2fa_count, rep.expiring_count, rep.old_count
+            );
+            for f in rep.findings.iter().take(15) {
+                println!("  [{:?}] {}: {}", f.severity, f.item_title, f.message);
+            }
+            Ok(())
+        }
+        "sync" => {
+            let r: SyncResult = unwrap_or_exit(call(Method::SyncNow));
+            println!(
+                "Synced (peer_online={}, pushed={}, +{} ~{} -{}, digest={}…)",
+                r.peer_online,
+                r.pushed,
+                r.pulled.added,
+                r.pulled.updated,
+                r.pulled.deleted,
+                &r.digest.chars().take(12).collect::<String>()
+            );
+            Ok(())
+        }
+        "import-flux" => {
+            let r: FluxSyncResult = unwrap_or_exit(call(Method::FluxImportVault { flux_password: None }));
+            println!("Imported {} logins from Flux (total Axion logins: {})", r.imported, r.total_logins);
+            Ok(())
+        }
+        "push-flux" => {
+            let r: FluxSyncResult = unwrap_or_exit(call(Method::FluxPushVault { flux_password: None }));
+            println!("Pushed {} logins to Flux (total Flux logins: {})", r.pushed, r.total_logins);
+            Ok(())
+        }
+        "lock" => {
+            let _: VaultStatus = unwrap_or_exit(call(Method::Lock));
+            println!("Vault locked.");
+            Ok(())
+        }
+        other => Err(format!("unknown command '{other}' (run `axion --help`)")),
+    };
+
+    if let Err(e) = res {
+        eprintln!("axion: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn unwrap_or_exit<T>(res: Result<T, String>) -> T {
+    match res {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("axion: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn print_help() {
+    println!(
+        "axion — Axion Sensitive Info Vault CLI\n\n\
+         Commands:\n  \
+           status             Show daemon, vault, peer sync & Flux bridge status\n  \
+           list [query]       List items (metadata only)\n  \
+           get <id|title>     Print full decrypted item JSON\n  \
+           totp <id|title>    Generate live TOTP 2FA code\n  \
+           gen [-l N | -p]    Generate password or memorable passphrase\n  \
+           health             Run vault security audit\n  \
+           sync               Trigger immediate peer + iCloud sync\n  \
+           import-flux        Import logins from Flux browser vault\n  \
+           push-flux          Push Axion logins back to Flux browser vault\n  \
+           lock               Lock the vault immediately"
+    );
+}

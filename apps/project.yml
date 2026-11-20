@@ -1,0 +1,54 @@
+name: Axion
+options:
+  bundleIdPrefix: dev.axion
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+packages:
+  AxionKit:
+    path: AxionKit
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+targets:
+  AxionMac:
+    type: application
+    platform: macOS
+    sources: [Mac]
+    dependencies:
+      - package: AxionKit
+    info:
+      path: Mac/Info.plist
+      properties:
+        NSLocalNetworkUsageDescription: Axion syncs your encrypted vault directly with your other Macs on the local network or Tailscale.
+        CFBundleDisplayName: Axion
+    settings:
+      base:
+        PRODUCT_NAME: Axion
+        PRODUCT_BUNDLE_IDENTIFIER: dev.axion.mac
+        CODE_SIGN_ENTITLEMENTS: Mac/Axion.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        # Talks to ~/.axion/axiond.sock and reads/writes Flux vault bridge cleanly.
+        ENABLE_APP_SANDBOX: NO
+        INFOPLIST_KEY_CFBundleDisplayName: Axion
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Development"
+        DEVELOPMENT_TEAM: C63K728GC6
+
+schemes:
+  AxionMac:
+    build:
+      targets: { AxionMac: all }
+    run:
+      config: Release
