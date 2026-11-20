@@ -165,17 +165,14 @@ pub fn merge_flux_credentials(vault: &mut Vault, creds: Vec<FluxCredential>) -> 
             continue;
         }
         let incoming = vault_item_from_flux(c);
-        let inc_flux_id = match &incoming.payload {
-            ItemPayload::Login(l) => l.flux_id.clone(),
-            _ => None,
+        let (inc_flux_id, inc_user, inc_pass) = match &incoming.payload {
+            ItemPayload::Login(l) => (l.flux_id.clone(), l.username.clone(), l.password.clone()),
+            _ => (None, String::new(), String::new()),
         };
         let inc_host = incoming.primary_host();
-        let inc_user = match &incoming.payload {
-            ItemPayload::Login(l) => l.username.clone(),
-            _ => String::new(),
-        };
 
-        // Find matching active login by id, flux_id, or (primary_host + username).
+        // Find matching active login by id, flux_id, or exact (primary_host + username + password)
+        // so distinct passwords on the same site/username are never collapsed.
         let existing_idx = vault.items.iter().position(|it| {
             if it.is_trashed() {
                 return false;
@@ -191,6 +188,7 @@ pub fn merge_flux_credentials(vault: &mut Vault, creds: Vec<FluxCredential>) -> 
                     && it.primary_host() == inc_host
                     && !inc_user.is_empty()
                     && l.username.eq_ignore_ascii_case(&inc_user)
+                    && l.password == inc_pass
                 {
                     return true;
                 }
