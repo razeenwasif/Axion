@@ -114,6 +114,14 @@ pub enum Method {
         passphrase: String,
     },
 
+    // Security & Audit
+    SecurityInfo,
+    AuditLog {
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    MigrateKeyToKeychain,
+
     // Native Flux Browser Bridge
     FluxBridgeStatus,
     FluxImportVault {
@@ -315,6 +323,39 @@ pub struct FluxSyncResult {
     pub imported: usize,
     pub pushed: usize,
     pub total_logins: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AuditEntry {
+    pub seq: u64,
+    pub timestamp_ms: u64,
+    pub event: String,
+    pub actor: String,
+    pub detail: String,
+    pub prev_hash: String,
+    pub mac: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AuditLogReport {
+    pub chain_valid: bool,
+    pub total_entries: usize,
+    pub entries: Vec<AuditEntry>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SecurityPosture {
+    pub key_source: String,
+    pub protection: String,
+    pub vault_format: String,
+    pub memory_locked: bool,
+    pub core_dumps_disabled: bool,
+    pub peer_auth: String,
+    pub tailscale_only: bool,
+    pub listen_addr: Option<String>,
+    pub audit_chain_valid: bool,
+    pub audit_entries: usize,
+    pub unlock_failures: u32,
 }
 
 // Re-export key types for callers.

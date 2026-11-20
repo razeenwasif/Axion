@@ -2,13 +2,14 @@
 name = "axion-vault"
 version.workspace = true
 edition.workspace = true
-description = "Axion encrypted sensitive information vault: AES-256-GCM, Argon2id, TOTP, health audit, sync, Flux/Proton/Bitwarden import"
+description = "Axion encrypted sensitive information vault: AES-256-GCM, HKDF-SHA256 subkeys, Argon2id, Zeroize, TOTP, health audit, sync, Flux/Proton/Bitwarden import"
 
 [dependencies]
 aes-gcm.workspace = true
 argon2.workspace = true
 base64.workspace = true
 csv.workspace = true
+hkdf.workspace = true
 hmac.workspace = true
 rand.workspace = true
 serde.workspace = true

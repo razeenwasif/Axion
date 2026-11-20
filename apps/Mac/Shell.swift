@@ -459,6 +459,7 @@ struct ItemListPane: View {
                             ItemRow(item: item, selected: model.selectedID == item.id) {
                                 Task { await model.selectItem(id: item.id) }
                             }
+                            .equatable()
                             .contextMenu {
                                 Button("Copy Primary Secret") {
                                     Task { await model.quickCopyPrimarySecret(for: item.id) }
@@ -500,7 +501,11 @@ struct ItemListPane: View {
     }
 }
 
-private struct ItemRow: View {
+private struct ItemRow: View, @preconcurrency Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item == rhs.item && lhs.selected == rhs.selected
+    }
+
     var item: ItemSummary
     var selected: Bool
     var onSelect: () -> Void

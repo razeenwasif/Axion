@@ -16,26 +16,157 @@ public enum AxionClientError: LocalizedError, Sendable {
     }
 }
 
-/// Async JSON-lines RPC client talking directly to `~/.axion/axiond.sock`.
+/// Persistent keep-alive POSIX Unix domain socket actor with automatic reconnect
+/// and strict owner/permission verification on `~/.axion/axiond.sock`.
+private actor SocketPool {
+    private let path: String
+    private var fd: Int32 = -1
+    private var nextID: UInt64 = 1
+
+    init(path: String) {
+        self.path = path
+    }
+
+    deinit {
+        if fd >= 0 { Darwin.close(fd) }
+    }
+
+    func exchange(method: String, paramsData: Data?) throws -> Data {
+        let reqID = nextID
+        nextID &+= 1
+        var payload = "{\"id\":\(reqID),\"method\":\"\(method)\""
+        if let paramsData, let json = String(data: paramsData, encoding: .utf8) {
+            payload += ",\"params\":\(json)"
+        }
+        payload += "}\n"
+        let bytes = Data(payload.utf8)
+
+        // Try existing persistent socket first; on broken pipe / idle EOF reconnect once.
+        do {
+            return try sendAndReadLine(bytes)
+        } catch {
+            closeFD()
+            return try sendAndReadLine(bytes)
+        }
+    }
+
+    private func closeFD() {
+        if fd >= 0 {
+            Darwin.close(fd)
+            fd = -1
+        }
+    }
+
+    private func ensureConnected() throws -> Int32 {
+        if fd >= 0 { return fd }
+
+        // Verify socket is owned by current UID and not group/world accessible.
+        var st = Darwin.stat()
+        guard Darwin.lstat(path, &st) == 0 else {
+            throw AxionClientError.daemonUnavailable(String(cString: strerror(errno)))
+        }
+        guard (st.st_mode & S_IFMT) == S_IFSOCK else {
+            throw AxionClientError.daemonUnavailable("socket path is not a Unix socket")
+        }
+        guard st.st_uid == Darwin.geteuid(), (st.st_mode & 0o077) == 0 else {
+            throw AxionClientError.daemonUnavailable("refusing insecure socket permissions")
+        }
+
+        let newFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard newFD >= 0 else {
+            throw AxionClientError.daemonUnavailable("socket() failed")
+        }
+
+        // Prevent SIGPIPE crashes if daemon restarts mid-write.
+        var noSigPipe: Int32 = 1
+        setsockopt(newFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        var timeout = timeval(tv_sec: 12, tv_usec: 0)
+        setsockopt(newFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(newFD, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(path.utf8CString)
+        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+        guard pathBytes.count <= maxLen else {
+            Darwin.close(newFD)
+            throw AxionClientError.daemonUnavailable("socket path too long")
+        }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: maxLen) { dest in
+                for (i, ch) in pathBytes.enumerated() { dest[i] = ch }
+            }
+        }
+
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(newFD, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard rc == 0 else {
+            let msg = String(cString: strerror(errno))
+            Darwin.close(newFD)
+            throw AxionClientError.daemonUnavailable(msg)
+        }
+        fd = newFD
+        return newFD
+    }
+
+    private func sendAndReadLine(_ requestBytes: Data) throws -> Data {
+        let sock = try ensureConnected()
+
+        try requestBytes.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            var sent = 0
+            while sent < requestBytes.count {
+                let n = Darwin.write(sock, base.advanced(by: sent), requestBytes.count - sent)
+                if n <= 0 {
+                    throw AxionClientError.daemonUnavailable("write failed")
+                }
+                sent += n
+            }
+        }
+
+        var response = Data()
+        response.reserveCapacity(4096)
+        var buf = [UInt8](repeating: 0, count: 16384)
+        while true {
+            let n = Darwin.read(sock, &buf, buf.count)
+            if n < 0 {
+                throw AxionClientError.daemonUnavailable("read failed")
+            }
+            if n == 0 {
+                throw AxionClientError.daemonUnavailable("connection closed")
+            }
+            response.append(contentsOf: buf[0..<n])
+            if buf[0..<n].contains(UInt8(ascii: "\n")) { break }
+        }
+        return response
+    }
+}
+
+/// Async JSON-lines RPC client with keep-alive connection pooling to `~/.axion/axiond.sock`.
 public final class AxionClient: Sendable {
     public let socketPath: String
+    private let pool: SocketPool
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
     public init(socketPath: String? = nil) {
+        let resolved: String
         if let p = socketPath {
-            self.socketPath = p
+            resolved = p
         } else if let env = ProcessInfo.processInfo.environment["AXION_SOCKET"], !env.isEmpty {
-            self.socketPath = env
+            resolved = env
         } else {
             let home = FileManager.default.homeDirectoryForCurrentUser.path
-            self.socketPath = "\(home)/.axion/axiond.sock"
+            resolved = "\(home)/.axion/axiond.sock"
         }
+        self.socketPath = resolved
+        self.pool = SocketPool(path: resolved)
         self.encoder = JSONEncoder()
         self.decoder = JSONDecoder()
     }
-
-    // MARK: - Core RPC Transport
 
     private struct RawReply: Decodable {
         let ok: Bool
@@ -43,84 +174,14 @@ public final class AxionClient: Sendable {
         let error: String?
     }
 
-    private func sendRaw(method: String, paramsData: Data? = nil) async throws -> Data {
-        let path = socketPath
-        var payload = "{\"id\":1,\"method\":\"\(method)\""
-        if let paramsData, let json = String(data: paramsData, encoding: .utf8) {
-            payload += ",\"params\":\(json)"
-        }
-        payload += "}\n"
-        let requestBytes = Data(payload.utf8)
-
-        return try await Task.detached(priority: .userInitiated) {
-            let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-            guard fd >= 0 else {
-                throw AxionClientError.daemonUnavailable("socket() failed")
-            }
-            defer { Darwin.close(fd) }
-
-            var timeout = timeval(tv_sec: 12, tv_usec: 0)
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-
-            var addr = sockaddr_un()
-            addr.sun_family = sa_family_t(AF_UNIX)
-            let pathBytes = Array(path.utf8CString)
-            let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
-            guard pathBytes.count <= maxLen else {
-                throw AxionClientError.daemonUnavailable("socket path too long")
-            }
-            withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-                ptr.withMemoryRebound(to: CChar.self, capacity: maxLen) { dest in
-                    for (i, ch) in pathBytes.enumerated() { dest[i] = ch }
-                }
-            }
-
-            let connResult = withUnsafePointer(to: &addr) { ptr in
-                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                    Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
-                }
-            }
-            guard connResult == 0 else {
-                let msg = String(cString: strerror(errno))
-                throw AxionClientError.daemonUnavailable(msg)
-            }
-
-            try requestBytes.withUnsafeBytes { rawBuf in
-                guard let base = rawBuf.baseAddress else { return }
-                var sent = 0
-                while sent < requestBytes.count {
-                    let n = Darwin.write(fd, base.advanced(by: sent), requestBytes.count - sent)
-                    if n <= 0 {
-                        throw AxionClientError.daemonUnavailable("write failed")
-                    }
-                    sent += n
-                }
-            }
-
-            var response = Data()
-            var buf = [UInt8](repeating: 0, count: 8192)
-            while true {
-                let n = Darwin.read(fd, &buf, buf.count)
-                if n < 0 {
-                    throw AxionClientError.daemonUnavailable("read failed")
-                }
-                if n == 0 { break }
-                response.append(contentsOf: buf[0..<n])
-                if buf[0..<n].contains(UInt8(ascii: "\n")) { break }
-            }
-            return response
-        }.value
-    }
-
     private func call<R: Decodable>(_ method: String) async throws -> R {
-        let data = try await sendRaw(method: method, paramsData: nil)
+        let data = try await pool.exchange(method: method, paramsData: nil)
         return try unwrapReply(data)
     }
 
     private func call<P: Encodable, R: Decodable>(_ method: String, params: P) async throws -> R {
         let encoded = try encoder.encode(params)
-        let data = try await sendRaw(method: method, paramsData: encoded)
+        let data = try await pool.exchange(method: method, paramsData: encoded)
         return try unwrapReply(data)
     }
 
@@ -140,7 +201,6 @@ public final class AxionClient: Sendable {
         } catch let e as AxionClientError {
             throw e
         } catch {
-            // Try decoding error string even if result shape mismatched.
             if let errEnv = try? decoder.decode(RawReply.self, from: data), !errEnv.ok {
                 throw AxionClientError.rpc(errEnv.error ?? "Daemon error")
             }
@@ -257,6 +317,18 @@ public final class AxionClient: Sendable {
     }
 
     public func healthAudit() async throws -> HealthReport { try await call("health_audit") }
+
+    public func securityInfo() async throws -> SecurityPosture { try await call("security_info") }
+
+    public func auditLog(limit: Int = 30) async throws -> AuditLogReport {
+        struct P: Encodable { let limit: Int }
+        return try await call("audit_log", params: P(limit: limit))
+    }
+
+    public func migrateKeyToKeychain() async throws -> String {
+        let res: [String: String] = try await call("migrate_key_to_keychain")
+        return res["key_source"] ?? "keychain"
+    }
 
     public func syncStatus() async throws -> SyncStatus { try await call("sync_status") }
 

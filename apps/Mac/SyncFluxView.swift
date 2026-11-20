@@ -40,16 +40,22 @@ struct SyncFluxView: View {
                 // ── 2. Flux Browser Password Manager Bridge ──
                 fluxBridgeCard
 
-                // ── 3. Master Password & Auto-lock ──
+                // ── 3. Master Password, Screen Shield & Keychain ──
                 securityCard
 
-                // ── 4. Import / Encrypted Export ──
+                // ── 4. Security Posture & Tamper-Evident Audit Chain ──
+                auditCard
+
+                // ── 5. Import / Encrypted Export ──
                 importExportCard
             }
             .padding(24)
         }
         .island()
-        .onAppear(perform: loadFields)
+        .onAppear {
+            loadFields()
+            Task { await model.loadSecurity() }
+        }
         .onChange(of: model.syncStatus?.peerUrl) { _, _ in loadFields() }
     }
 
@@ -233,6 +239,22 @@ struct SyncFluxView: View {
                     }
                 }
                 Spacer()
+                if !isPasswordMode && model.status?.keySource == "file" {
+                    Button {
+                        Task { await model.migrateToKeychain() }
+                    } label: {
+                        Label("Migrate to Keychain", systemImage: "key.icloud.fill")
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .primary, height: 28))
+                }
+            }
+
+            HStack(spacing: 16) {
+                Toggle("Screen Capture Shield", isOn: Bindable(model).screenCaptureShield)
+                    .toggleStyle(.switch)
+                    .font(.system(size: 12.5))
+                    .help("Sets NSWindow.sharingType = .none to block screen sharing and screenshot capture of secrets")
+                Spacer()
             }
 
             HStack(spacing: 16) {
@@ -274,7 +296,7 @@ struct SyncFluxView: View {
             }
 
             HStack(spacing: 10) {
-                SecureField(isPasswordMode ? "New or current master password" : "Set master password (min 6 chars)", text: $mpw)
+                SecureField(isPasswordMode ? "New or current master password" : "Set master password (min 8 chars)", text: $mpw)
                     .textFieldStyle(.plain)
                     .font(A.mono(12.5))
                     .padding(.horizontal, 11)
@@ -288,15 +310,16 @@ struct SyncFluxView: View {
                     .background(A.raised, in: RoundedRectangle(cornerRadius: 9))
                 Button(isPasswordMode ? "Change" : "Enable") {
                     Task {
-                        guard mpw == mpwConfirm, mpw.count >= 6 else {
-                            model.toast("Passwords must match (6+ chars)", isError: true)
+                        guard mpw == mpwConfirm, mpw.count >= 8 else {
+                            model.toast("Passwords must match (8+ chars)", isError: true)
                             return
                         }
                         do {
                             _ = try await model.client.setMasterPassword(mpw)
                             mpw = ""; mpwConfirm = ""
                             await model.refreshAll()
-                            model.toast("Master password enabled")
+                            await model.loadSecurity()
+                            model.toast("Master password enabled (Argon2id)")
                         } catch {
                             model.toast(error.localizedDescription, isError: true)
                         }
@@ -307,10 +330,15 @@ struct SyncFluxView: View {
                 if isPasswordMode {
                     Button("Disable") {
                         Task {
+                            if BiometricGate.canUseTouchID() {
+                                let ok = await BiometricGate.authenticate(reason: "Authenticate to disable Axion master password")
+                                guard ok else { return }
+                            }
                             do {
                                 _ = try await model.client.disableMasterPassword(mpw)
                                 mpw = ""; mpwConfirm = ""
                                 await model.refreshAll()
+                                await model.loadSecurity()
                                 model.toast("Master password removed")
                             } catch {
                                 model.toast(error.localizedDescription, isError: true)
@@ -363,9 +391,17 @@ struct SyncFluxView: View {
                 inputField("Export Passphrase", placeholder: "Required", text: $exportPass, mono: true)
                 Button("Export") {
                     Task {
+                        if BiometricGate.canUseTouchID() {
+                            let ok = await BiometricGate.authenticate(reason: "Authenticate to export encrypted Axion vault")
+                            guard ok else {
+                                model.toast("Export cancelled", isError: true)
+                                return
+                            }
+                        }
                         do {
                             let res = try await model.client.exportFile(path: exportPath, format: exportFormat, passphrase: exportPass)
                             exportPass = ""
+                            await model.loadSecurity()
                             model.toast("Exported \(res.exported) items to \(res.path)")
                         } catch {
                             model.toast(error.localizedDescription, isError: true)
@@ -375,6 +411,91 @@ struct SyncFluxView: View {
                 .buttonStyle(PillButtonStyle(kind: .secondary, height: 32))
                 .disabled(exportPath.trimmingCharacters(in: .whitespaces).isEmpty || exportPass.count < 6)
                 .padding(.top, 18)
+            }
+        }
+        .padding(18)
+        .well(radius: 14)
+    }
+
+    private var auditCard: some View {
+        let posture = model.securityPosture
+        let audit = model.auditReport
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                HStack(spacing: 8) {
+                    Image(systemName: "shield.checkered")
+                        .font(.system(size: 17))
+                        .foregroundStyle(A.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Hardened Posture & Tamper-Evident Audit Chain")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(A.text)
+                        Text(posture?.vaultFormat ?? "AXIONDB2 · HKDF-SHA256 + AES-256-GCM + AAD")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(A.muted)
+                    }
+                }
+                Spacer()
+                let valid = audit?.chainValid ?? true
+                HStack(spacing: 6) {
+                    Dot(color: valid ? A.ok : A.danger, glow: true, size: 6)
+                    Text(valid ? "Chain Verified" : "Chain Mismatch")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(valid ? A.ok : A.danger)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background((valid ? A.ok : A.danger).opacity(0.14), in: Capsule())
+
+                Button {
+                    Task { await model.loadSecurity() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .buttonStyle(PillButtonStyle(kind: .secondary, height: 26))
+            }
+
+            if let posture {
+                HStack(spacing: 10) {
+                    statPill("Key Storage", value: posture.keySource)
+                    statPill("RAM Pinning", value: posture.memoryLocked ? "mlock active" : "unpinned")
+                    statPill("Core Dumps", value: posture.coreDumpsDisabled ? "disabled" : "enabled")
+                    statPill("Peer Binding", value: posture.tailscaleOnly ? "Tailscale-only" : (posture.listenAddr ?? "local"))
+                }
+            }
+
+            if let entries = audit?.entries, !entries.isEmpty {
+                VStack(spacing: 4) {
+                    ForEach(entries.prefix(8)) { e in
+                        HStack(spacing: 10) {
+                            Text("#\(e.seq)")
+                                .font(A.mono(10.5))
+                                .foregroundStyle(A.faint)
+                                .frame(width: 34, alignment: .trailing)
+                            Text(e.event)
+                                .font(A.mono(11.5, weight: .semibold))
+                                .foregroundStyle(e.event.contains("fail") || e.event.contains("reject") ? A.danger : A.accent)
+                                .frame(width: 140, alignment: .leading)
+                            Text(e.actor)
+                                .font(A.mono(11))
+                                .foregroundStyle(A.muted)
+                                .frame(width: 105, alignment: .leading)
+                                .lineLimit(1)
+                            Text(e.detail)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(A.body)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(AFormat.ago(ms: e.timestampMs))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(A.faint)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(A.raised.opacity(0.55), in: RoundedRectangle(cornerRadius: 7))
+                    }
+                }
             }
         }
         .padding(18)

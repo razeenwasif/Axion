@@ -500,6 +500,12 @@ public struct TotpCode: Codable, Sendable, Hashable {
     public let code: String
     public let period: UInt64
     public let remaining: UInt64
+
+    public init(code: String, period: UInt64, remaining: UInt64) {
+        self.code = code
+        self.period = period
+        self.remaining = remaining
+    }
 }
 
 public enum StrengthTier: String, Codable, Sendable {
@@ -628,4 +634,61 @@ public struct ImportResult: Codable, Sendable {
 public struct ExportResult: Codable, Sendable {
     public let exported: Int
     public let path: String
+}
+
+public struct AuditEntry: Codable, Sendable, Identifiable {
+    public var id: UInt64 { seq }
+    public let seq: UInt64
+    public let timestampMs: UInt64
+    public let event: String
+    public let actor: String
+    public let detail: String
+    public let prevHash: String
+    public let mac: String
+
+    enum CodingKeys: String, CodingKey {
+        case seq, event, actor, detail, mac
+        case timestampMs = "timestamp_ms"
+        case prevHash = "prev_hash"
+    }
+}
+
+public struct AuditLogReport: Codable, Sendable {
+    public let chainValid: Bool
+    public let totalEntries: Int
+    public let entries: [AuditEntry]
+
+    enum CodingKeys: String, CodingKey {
+        case entries
+        case chainValid = "chain_valid"
+        case totalEntries = "total_entries"
+    }
+}
+
+public struct SecurityPosture: Codable, Sendable {
+    public let keySource: String
+    public let protection: String
+    public let vaultFormat: String
+    public let memoryLocked: Bool
+    public let coreDumpsDisabled: Bool
+    public let peerAuth: String
+    public let tailscaleOnly: Bool
+    public let listenAddr: String?
+    public let auditChainValid: Bool
+    public let auditEntries: Int
+    public let unlockFailures: UInt32
+
+    enum CodingKeys: String, CodingKey {
+        case protection
+        case keySource = "key_source"
+        case vaultFormat = "vault_format"
+        case memoryLocked = "memory_locked"
+        case coreDumpsDisabled = "core_dumps_disabled"
+        case peerAuth = "peer_auth"
+        case tailscaleOnly = "tailscale_only"
+        case listenAddr = "listen_addr"
+        case auditChainValid = "audit_chain_valid"
+        case auditEntries = "audit_entries"
+        case unlockFailures = "unlock_failures"
+    }
 }

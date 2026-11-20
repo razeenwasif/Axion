@@ -2,12 +2,14 @@
 name = "axiond"
 version.workspace = true
 edition.workspace = true
-description = "Axion vault daemon: Unix socket RPC, AES-256-GCM storage, peer sync, and Flux browser bridge"
+description = "Axion vault daemon: hardened Unix socket RPC, AES-256-GCM + HKDF storage, HMAC-signed Tailscale peer sync, audit chain, and Flux bridge"
 
 [dependencies]
 axion-proto = { path = "../axion-proto" }
 axion-vault = { path = "../axion-vault" }
+hmac.workspace = true
 keyring = { version = "3", features = ["apple-native"] }
+libc.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true

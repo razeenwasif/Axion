@@ -1,18 +1,21 @@
-//! Owner-only Unix domain socket RPC server (`~/.axion/axiond.sock`, mode 0600).
+//! Hardened owner-only Unix domain socket RPC server (`~/.axion/axiond.sock`, 0600):
+//! - Verifies peer UID == current EUID via macOS `getpeereid`
+//! - Resolves caller PID & binary name (`LOCAL_PEERPID` + `proc_pidpath`) for audit trail
+//! - Bounded frame reading (max 8 MiB) + keep-alive persistent connections + concurrency cap (32)
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
-use axion_proto::{
-    HelloInfo, ItemSummary, Method, RpcRequest, RpcResponse, PROTOCOL_VERSION,
-};
+use axion_proto::{HelloInfo, Method, RpcRequest, RpcResponse, PROTOCOL_VERSION};
 use axion_vault::generator::{generate_passphrase, generate_password};
-use axion_vault::health;
 use axion_vault::import::{export_flux_vault, import_bytes, merge_flux_credentials};
 use axion_vault::totp;
 use axion_vault::unix_ms;
@@ -20,6 +23,10 @@ use axion_vault::unix_ms;
 use crate::flux_bridge;
 use crate::peer;
 use crate::state::{write_secret_atomic, DaemonState};
+
+const MAX_IPC_LINE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_IPC_CLIENTS: usize = 32;
+const IPC_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn run_ipc_server(state: Arc<DaemonState>) -> Result<(), String> {
     let sock_path = state.home.join("axiond.sock");
@@ -29,13 +36,26 @@ pub fn run_ipc_server(state: Arc<DaemonState>) -> Result<(), String> {
     let listener = UnixListener::bind(&sock_path)
         .map_err(|e| format!("bind {}: {e}", sock_path.display()))?;
     let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600));
-    eprintln!("axiond: IPC listening on {}", sock_path.display());
+    eprintln!("axiond: hardened IPC listening on {}", sock_path.display());
 
+    let active = Arc::new(AtomicUsize::new(0));
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
+                let Some(actor) = verify_peer(&stream) else {
+                    state.record_audit("ipc_rejected", "unknown", "peer UID mismatch");
+                    continue;
+                };
+                if active.fetch_add(1, Ordering::AcqRel) >= MAX_IPC_CLIENTS {
+                    active.fetch_sub(1, Ordering::AcqRel);
+                    continue;
+                }
                 let st = Arc::clone(&state);
-                thread::spawn(move || handle_client(st, stream));
+                let act = Arc::clone(&active);
+                thread::spawn(move || {
+                    handle_client(st, stream, actor);
+                    act.fetch_sub(1, Ordering::AcqRel);
+                });
             }
             Err(e) => {
                 eprintln!("axiond: accept error: {e}");
@@ -45,39 +65,121 @@ pub fn run_ipc_server(state: Arc<DaemonState>) -> Result<(), String> {
     Ok(())
 }
 
-fn handle_client(state: Arc<DaemonState>, stream: UnixStream) {
+/// Verify Unix socket caller UID matches current user EUID, and identify caller binary name.
+fn verify_peer(stream: &UnixStream) -> Option<String> {
+    let fd = stream.as_raw_fd();
+    let mut euid: libc::uid_t = 0;
+    let mut egid: libc::gid_t = 0;
+    let rc = unsafe { libc::getpeereid(fd, &mut euid, &mut egid) };
+    if rc != 0 {
+        return None;
+    }
+    let my_euid = unsafe { libc::geteuid() };
+    if euid != my_euid {
+        return None;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        const SOL_LOCAL: libc::c_int = 0;
+        const LOCAL_PEERPID: libc::c_int = 0x002;
+        let mut pid: libc::pid_t = 0;
+        let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+        let ok = unsafe {
+            libc::getsockopt(
+                fd,
+                SOL_LOCAL,
+                LOCAL_PEERPID,
+                &mut pid as *mut _ as *mut libc::c_void,
+                &mut len,
+            ) == 0
+        };
+        if ok && pid > 0 {
+            if let Some(name) = process_basename(pid) {
+                return Some(format!("{name}:{pid}"));
+            }
+            return Some(format!("pid:{pid}"));
+        }
+    }
+    Some(format!("uid:{euid}"))
+}
+
+#[cfg(target_os = "macos")]
+fn process_basename(pid: libc::pid_t) -> Option<String> {
+    extern "C" {
+        fn proc_pidpath(
+            pid: libc::c_int,
+            buffer: *mut libc::c_void,
+            buffersize: u32,
+        ) -> libc::c_int;
+    }
+    let mut buf = [0u8; 4096];
+    let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr() as *mut libc::c_void, buf.len() as u32) };
+    if n <= 0 {
+        return None;
+    }
+    let path = std::str::from_utf8(&buf[..n as usize]).ok()?;
+    PathBuf::from(path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(String::from)
+}
+
+fn handle_client(state: Arc<DaemonState>, stream: UnixStream, actor: String) {
+    let _ = stream.set_read_timeout(Some(IPC_IDLE_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
+    let mut buf = Vec::with_capacity(4096);
+
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let resp = match serde_json::from_str::<RpcRequest>(trimmed) {
-                    Ok(req) => dispatch(&state, req),
-                    Err(e) => RpcResponse::err(0, format!("invalid request JSON: {e}")),
-                };
-                if let Ok(mut encoded) = serde_json::to_string(&resp) {
-                    encoded.push('\n');
-                    if writer.write_all(encoded.as_bytes()).is_err() {
-                        break;
-                    }
-                    let _ = writer.flush();
-                }
-            }
+        buf.clear();
+        let n = match (&mut reader)
+            .take(MAX_IPC_LINE_BYTES + 1)
+            .read_until(b'\n', &mut buf)
+        {
+            Ok(n) => n,
             Err(_) => break,
+        };
+        if n == 0 {
+            break;
+        }
+        if buf.len() as u64 > MAX_IPC_LINE_BYTES {
+            let resp = RpcResponse::err(0, "request exceeds 8 MiB limit");
+            if let Ok(mut enc) = serde_json::to_string(&resp) {
+                enc.push('\n');
+                let _ = writer.write_all(enc.as_bytes());
+                let _ = writer.flush();
+            }
+            break;
+        }
+        let Ok(line) = std::str::from_utf8(&buf) else {
+            break;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let resp = match serde_json::from_str::<RpcRequest>(trimmed) {
+            Ok(req) => dispatch(&state, req, &actor),
+            Err(e) => RpcResponse::err(0, format!("invalid request JSON: {e}")),
+        };
+        if let Ok(mut encoded) = serde_json::to_string(&resp) {
+            encoded.push('\n');
+            if writer.write_all(encoded.as_bytes()).is_err() {
+                break;
+            }
+            if writer.flush().is_err() {
+                break;
+            }
         }
     }
 }
 
-fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
+fn dispatch(state: &DaemonState, req: RpcRequest, actor: &str) -> RpcResponse {
     let id = req.id;
     match req.method {
         Method::Hello => {
@@ -96,20 +198,21 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
             )
         }
         Method::Status => RpcResponse::ok(id, state.status()),
-        Method::Unlock { password } => match state.unlock(&password) {
+        Method::Unlock { password } => match state.unlock(&password, actor) {
             Ok(()) => RpcResponse::ok(id, state.status()),
             Err(e) => RpcResponse::err(id, e),
         },
         Method::Lock => {
-            state.lock();
+            state.lock(actor);
             RpcResponse::ok(id, state.status())
         }
-        Method::SetMasterPassword { password } => match state.set_master_password(&password) {
+        Method::SetMasterPassword { password } => match state.set_master_password(&password, actor)
+        {
             Ok(()) => RpcResponse::ok(id, state.status()),
             Err(e) => RpcResponse::err(id, e),
         },
         Method::DisableMasterPassword { password } => {
-            match state.disable_master_password(&password) {
+            match state.disable_master_password(&password, actor) {
                 Ok(()) => RpcResponse::ok(id, state.status()),
                 Err(e) => RpcResponse::err(id, e),
             }
@@ -141,27 +244,11 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
             }
         }
 
-        // ── Vault CRUD ──
-        Method::ListItems { include_trashed } => {
-            match state.probe_open(|v| {
-                let mut list: Vec<ItemSummary> = v
-                    .items
-                    .iter()
-                    .filter(|i| include_trashed || !i.is_trashed())
-                    .map(ItemSummary::from)
-                    .collect();
-                list.sort_by(|a, b| {
-                    b.pinned
-                        .cmp(&a.pinned)
-                        .then_with(|| b.favorite.cmp(&a.favorite))
-                        .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
-                });
-                list
-            }) {
-                Ok(list) => RpcResponse::ok(id, list),
-                Err(e) => RpcResponse::err(id, e),
-            }
-        }
+        // ── Vault CRUD (cached summaries + atomic writes) ──
+        Method::ListItems { include_trashed } => match state.list_summaries_cached(include_trashed) {
+            Ok(list) => RpcResponse::ok(id, list),
+            Err(e) => RpcResponse::err(id, e),
+        },
         Method::GetItem { id: item_id } => {
             match state.read_open(|v| v.items.iter().find(|i| i.id == item_id).cloned()) {
                 Ok(Some(item)) => RpcResponse::ok(id, item),
@@ -195,11 +282,21 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
             Err(e) => RpcResponse::err(id, e),
         },
         Method::PurgeItem { id: item_id } => match state.write_open(|v| v.purge(&item_id)) {
-            Ok(changed) => RpcResponse::ok(id, serde_json::json!({ "purged": changed })),
+            Ok(changed) => {
+                if changed {
+                    state.record_audit("purge_item", actor, &format!("id={item_id}"));
+                }
+                RpcResponse::ok(id, serde_json::json!({ "purged": changed }))
+            }
             Err(e) => RpcResponse::err(id, e),
         },
         Method::EmptyTrash => match state.write_open(|v| v.empty_trash()) {
-            Ok(count) => RpcResponse::ok(id, serde_json::json!({ "purged": count })),
+            Ok(count) => {
+                if count > 0 {
+                    state.record_audit("empty_trash", actor, &format!("purged={count}"));
+                }
+                RpcResponse::ok(id, serde_json::json!({ "purged": count }))
+            }
             Err(e) => RpcResponse::err(id, e),
         },
         Method::TouchItem { id: item_id } => {
@@ -271,8 +368,18 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
         Method::GeneratePassphrase { options } => {
             RpcResponse::ok(id, generate_passphrase(&options))
         }
-        Method::HealthAudit => match state.probe_open(health::analyze) {
+        Method::HealthAudit => match state.health_audit_cached() {
             Ok(report) => RpcResponse::ok(id, report),
+            Err(e) => RpcResponse::err(id, e),
+        },
+
+        // ── Security & Audit ──
+        Method::SecurityInfo => RpcResponse::ok(id, state.security_posture()),
+        Method::AuditLog { limit } => {
+            RpcResponse::ok(id, state.audit_report(limit.unwrap_or(40)))
+        }
+        Method::MigrateKeyToKeychain => match state.migrate_key_to_keychain(actor) {
+            Ok(src) => RpcResponse::ok(id, serde_json::json!({ "key_source": src })),
             Err(e) => RpcResponse::err(id, e),
         },
 
@@ -291,10 +398,18 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
             {
                 let mut p = state.peer.write();
                 if let Some(u) = peer_url {
-                    p.peer_url = if u.trim().is_empty() { None } else { Some(u.trim().to_string()) };
+                    p.peer_url = if u.trim().is_empty() {
+                        None
+                    } else {
+                        Some(u.trim().to_string())
+                    };
                 }
                 if let Some(n) = peer_name {
-                    p.peer_name = if n.trim().is_empty() { None } else { Some(n.trim().to_string()) };
+                    p.peer_name = if n.trim().is_empty() {
+                        None
+                    } else {
+                        Some(n.trim().to_string())
+                    };
                 }
                 if let Some(t) = sync_token {
                     if !t.trim().is_empty() {
@@ -309,7 +424,10 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
                 }
             }
             match state.save_peer() {
-                Ok(()) => RpcResponse::ok(id, state.sync_status()),
+                Ok(()) => {
+                    state.record_audit("peer_configured", actor, "sync peer updated");
+                    RpcResponse::ok(id, state.sync_status())
+                }
                 Err(e) => RpcResponse::err(id, e),
             }
         }
@@ -322,7 +440,10 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
                 Err(e) => return RpcResponse::err(id, format!("read {}: {e}", expanded.display())),
             };
             match state.write_open(|v| import_bytes(v, &data, &path, passphrase.as_deref())) {
-                Ok(Ok(count)) => RpcResponse::ok(id, serde_json::json!({ "imported": count })),
+                Ok(Ok(count)) => {
+                    state.record_audit("import_file", actor, &format!("imported={count}"));
+                    RpcResponse::ok(id, serde_json::json!({ "imported": count }))
+                }
                 Ok(Err(e)) => RpcResponse::err(id, e.to_string()),
                 Err(e) => RpcResponse::err(id, e),
             }
@@ -333,28 +454,36 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
             passphrase,
         } => {
             let target = expand_tilde(&path);
-            let res: Result<(Vec<u8>, usize), String> = state.read_open(|v| match format.as_str() {
-                "fluxvault" => {
-                    let fv = export_flux_vault(v);
-                    let n = fv.entries.len();
-                    fv.export_encrypted(&passphrase)
-                        .map(|b| (b, n))
-                        .map_err(|e| e.to_string())
-                }
-                _ => {
-                    let n = v.active_items().count();
-                    v.export_encrypted(&passphrase)
-                        .map(|b| (b, n))
-                        .map_err(|e| e.to_string())
-                }
-            })
-            .and_then(|inner| inner);
+            let res: Result<(Vec<u8>, usize), String> = state
+                .read_open(|v| match format.as_str() {
+                    "fluxvault" => {
+                        let fv = export_flux_vault(v);
+                        let n = fv.entries.len();
+                        fv.export_encrypted(&passphrase)
+                            .map(|b| (b, n))
+                            .map_err(|e| e.to_string())
+                    }
+                    _ => {
+                        let n = v.active_items().count();
+                        v.export_encrypted(&passphrase)
+                            .map(|b| (b, n))
+                            .map_err(|e| e.to_string())
+                    }
+                })
+                .and_then(|inner| inner);
             match res {
                 Ok((bytes, count)) => match write_secret_atomic(&target, &bytes) {
-                    Ok(()) => RpcResponse::ok(
-                        id,
-                        serde_json::json!({ "exported": count, "path": target.display().to_string() }),
-                    ),
+                    Ok(()) => {
+                        state.record_audit(
+                            "export_file",
+                            actor,
+                            &format!("format={format}, count={count}"),
+                        );
+                        RpcResponse::ok(
+                            id,
+                            serde_json::json!({ "exported": count, "path": target.display().to_string() }),
+                        )
+                    }
                     Err(e) => RpcResponse::err(id, e),
                 },
                 Err(e) => RpcResponse::err(id, e),
@@ -365,13 +494,27 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
         Method::FluxBridgeStatus => RpcResponse::ok(id, flux_bridge::bridge_status(state)),
         Method::FluxImportVault { flux_password } => {
             match flux_bridge::import_from_flux_disk(state, flux_password.as_deref()) {
-                Ok(res) => RpcResponse::ok(id, res),
+                Ok(res) => {
+                    state.record_audit(
+                        "flux_import",
+                        actor,
+                        &format!("imported={}, total_logins={}", res.imported, res.total_logins),
+                    );
+                    RpcResponse::ok(id, res)
+                }
                 Err(e) => RpcResponse::err(id, e),
             }
         }
         Method::FluxPushVault { flux_password } => {
             match flux_bridge::push_to_flux_disk(state, flux_password.as_deref()) {
-                Ok(res) => RpcResponse::ok(id, res),
+                Ok(res) => {
+                    state.record_audit(
+                        "flux_push",
+                        actor,
+                        &format!("pushed={}, total_logins={}", res.pushed, res.total_logins),
+                    );
+                    RpcResponse::ok(id, res)
+                }
                 Err(e) => RpcResponse::err(id, e),
             }
         }
@@ -379,7 +522,8 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
             Ok(list) => RpcResponse::ok(id, list),
             Err(e) => RpcResponse::err(id, e),
         },
-        Method::FluxMatchHost { host, port } => match flux_bridge::flux_match_host(state, &host, port) {
+        Method::FluxMatchHost { host, port } => match flux_bridge::flux_match_host(state, &host, port)
+        {
             Ok(list) => RpcResponse::ok(id, list),
             Err(e) => RpcResponse::err(id, e),
         },
@@ -389,13 +533,21 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
         },
         Method::FluxUpsertLogin { credential } => {
             match flux_bridge::flux_upsert_login(state, credential) {
-                Ok(axion_id) => RpcResponse::ok(id, serde_json::json!({ "id": axion_id })),
+                Ok(axion_id) => {
+                    state.record_audit("flux_upsert", actor, &format!("id={axion_id}"));
+                    RpcResponse::ok(id, serde_json::json!({ "id": axion_id }))
+                }
                 Err(e) => RpcResponse::err(id, e),
             }
         }
         Method::FluxRemoveLogin { id: cred_id } => {
             match flux_bridge::flux_remove_login(state, &cred_id) {
-                Ok(removed) => RpcResponse::ok(id, serde_json::json!({ "removed": removed })),
+                Ok(removed) => {
+                    if removed {
+                        state.record_audit("flux_remove", actor, &format!("id={cred_id}"));
+                    }
+                    RpcResponse::ok(id, serde_json::json!({ "removed": removed }))
+                }
                 Err(e) => RpcResponse::err(id, e),
             }
         }
@@ -405,10 +557,17 @@ fn dispatch(state: &DaemonState, req: RpcRequest) -> RpcResponse {
                 let out = export_flux_vault(v);
                 (imported, out)
             }) {
-                Ok((imported, out)) => RpcResponse::ok(
-                    id,
-                    serde_json::json!({ "imported": imported, "entries": out.entries }),
-                ),
+                Ok((imported, out)) => {
+                    state.record_audit(
+                        "flux_sync_merge",
+                        actor,
+                        &format!("imported={}, total={}", imported, out.entries.len()),
+                    );
+                    RpcResponse::ok(
+                        id,
+                        serde_json::json!({ "imported": imported, "entries": out.entries }),
+                    )
+                }
                 Err(e) => RpcResponse::err(id, e),
             }
         }

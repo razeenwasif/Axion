@@ -8,9 +8,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use crate::{encode_hex, open_with_aad, seal_with_aad, unix_ms, Vault, VaultError, VaultItem};
+use crate::{
+    encode_hex, open_with_aad, seal_with_aad, sync_envelope_key, unix_ms, Vault, VaultError,
+    VaultItem,
+};
 
-pub const SYNC_MAGIC: &[u8; 8] = b"AXIONSY1";
+pub const SYNC_MAGIC_V1: &[u8; 8] = b"AXIONSY1";
+pub const SYNC_MAGIC: &[u8; 8] = b"AXIONSY2";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MergeStats {
@@ -132,11 +136,22 @@ pub fn merge_vaults(local: &mut Vault, incoming: &Vault) -> MergeStats {
     stats
 }
 
-/// Seal a vault into an authenticated `AXIONSY1` E2E sync envelope.
-/// Layout: `AXIONSY1` ‖ u32-LE header_len ‖ header JSON ‖ nonce(12) ‖ AES-256-GCM(key, vault JSON, aad=header JSON)
+/// Seal a vault into an authenticated `AXIONSY2` E2E sync envelope using an
+/// HKDF-derived sync subkey, with the metadata header authenticated as AES-GCM AAD.
 pub fn seal_envelope(
     vault: &Vault,
-    key: &[u8; 32],
+    master_key: &[u8; 32],
+    source_device: &str,
+) -> Result<(SyncHeader, Vec<u8>), VaultError> {
+    let plaintext = Zeroizing::new(serde_json::to_vec(vault)?);
+    seal_envelope_from_serialized(vault, &plaintext, master_key, source_device)
+}
+
+/// Fast path: seal an already-serialized vault JSON buffer (avoids redundant serialization).
+pub fn seal_envelope_from_serialized(
+    vault: &Vault,
+    plaintext_json: &[u8],
+    master_key: &[u8; 32],
     source_device: &str,
 ) -> Result<(SyncHeader, Vec<u8>), VaultError> {
     let header = SyncHeader {
@@ -147,8 +162,8 @@ pub fn seal_envelope(
         item_count: vault.active_items().count(),
     };
     let header_bytes = serde_json::to_vec(&header)?;
-    let plaintext = Zeroizing::new(serde_json::to_vec(vault)?);
-    let body = seal_with_aad(key, &plaintext, &header_bytes)?;
+    let subkey = sync_envelope_key(master_key);
+    let body = seal_with_aad(&subkey, plaintext_json, &header_bytes)?;
 
     let mut out = Vec::with_capacity(SYNC_MAGIC.len() + 4 + header_bytes.len() + body.len());
     out.extend_from_slice(SYNC_MAGIC);
@@ -160,23 +175,35 @@ pub fn seal_envelope(
 
 /// Peek at an envelope's unencrypted header without decrypting (for fast digest comparison).
 pub fn peek_envelope_header(blob: &[u8]) -> Result<SyncHeader, VaultError> {
-    let (header_bytes, _) = split_envelope(blob)?;
+    let (_, header_bytes, _) = split_envelope(blob)?;
     Ok(serde_json::from_slice(header_bytes)?)
 }
 
-/// Verify AAD + decrypt an `AXIONSY1` sync envelope.
-pub fn open_envelope(blob: &[u8], key: &[u8; 32]) -> Result<(SyncHeader, Vault), VaultError> {
-    let (header_bytes, body) = split_envelope(blob)?;
+/// Verify AAD + decrypt an `AXIONSY2` (HKDF subkey) or legacy `AXIONSY1` sync envelope.
+pub fn open_envelope(blob: &[u8], master_key: &[u8; 32]) -> Result<(SyncHeader, Vault), VaultError> {
+    let (is_v2, header_bytes, body) = split_envelope(blob)?;
     let header: SyncHeader = serde_json::from_slice(header_bytes)?;
-    let pt = Zeroizing::new(open_with_aad(key, body, header_bytes)?);
+    let pt = if is_v2 {
+        let subkey = sync_envelope_key(master_key);
+        Zeroizing::new(open_with_aad(&subkey, body, header_bytes)?)
+    } else {
+        Zeroizing::new(open_with_aad(master_key, body, header_bytes)?)
+    };
     let vault: Vault = serde_json::from_slice(&pt)?;
+    if !header.vault_id.is_empty() && !vault.vault_id.is_empty() && header.vault_id != vault.vault_id {
+        return Err(VaultError::Sync("envelope vault_id mismatch".into()));
+    }
     Ok((header, vault))
 }
 
-fn split_envelope(blob: &[u8]) -> Result<(&[u8], &[u8]), VaultError> {
-    let rest = blob
-        .strip_prefix(SYNC_MAGIC)
-        .ok_or_else(|| VaultError::Sync("invalid sync envelope magic".into()))?;
+fn split_envelope(blob: &[u8]) -> Result<(bool, &[u8], &[u8]), VaultError> {
+    let (is_v2, rest) = if let Some(r) = blob.strip_prefix(SYNC_MAGIC) {
+        (true, r)
+    } else if let Some(r) = blob.strip_prefix(SYNC_MAGIC_V1) {
+        (false, r)
+    } else {
+        return Err(VaultError::Sync("invalid sync envelope magic".into()));
+    };
     if rest.len() < 4 {
         return Err(VaultError::Sync("truncated sync envelope".into()));
     }
@@ -184,7 +211,7 @@ fn split_envelope(blob: &[u8]) -> Result<(&[u8], &[u8]), VaultError> {
     if header_len > 65_536 || rest.len() < 4 + header_len {
         return Err(VaultError::Sync("corrupt sync envelope header".into()));
     }
-    Ok((&rest[4..4 + header_len], &rest[4 + header_len..]))
+    Ok((is_v2, &rest[4..4 + header_len], &rest[4 + header_len..]))
 }
 
 #[cfg(test)]

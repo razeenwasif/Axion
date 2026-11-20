@@ -1,10 +1,6 @@
-//! `axiond` — Axion encrypted vault daemon.
-//!
-//! Runs locally (and on your Mac mini peer): serves the owner-only Unix socket
-//! at `~/.axion/axiond.sock` for Axion.app, the `axion` CLI, and Flux browser,
-//! and optionally listens on a TCP address (e.g. Tailscale `0.0.0.0:4747`) for
-//! authenticated E2E-encrypted peer sync.
+//! `axiond` — Axion hardened encrypted vault daemon.
 
+mod audit;
 mod flux_bridge;
 mod ipc;
 mod peer;
@@ -24,6 +20,9 @@ fn default_home() -> PathBuf {
 }
 
 fn main() {
+    // Hardening first: disable core dumps (RLIMIT_CORE=0) and set umask 0077.
+    state::harden_process();
+
     let mut home = default_home();
     let mut listen: Option<String> = None;
 
@@ -43,7 +42,7 @@ fn main() {
                 return;
             }
             "--help" | "-h" => {
-                println!("axiond [--home DIR] [--listen ADDR:PORT]");
+                println!("axiond [--home DIR] [--listen TAILSCALE_IP:PORT]");
                 return;
             }
             other => {

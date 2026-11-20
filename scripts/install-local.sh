@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build Axion (axiond daemon, axion CLI, and native macOS Axion.app),
 # sign with a stable Apple certificate, install to /Applications/Axion.app,
-# and start the LaunchAgent.
+# bind peer sync strictly to Tailscale IP, and start the LaunchAgent.
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin:$PATH"
 
@@ -23,7 +23,7 @@ say "Signing identity: $IDENTITY"
 say "Rendering icons"
 "$ROOT/design/make-icons.sh"
 
-say "Building Rust binaries (axiond, axion)"
+say "Building LTO-optimized Rust binaries (axiond, axion)"
 cargo build --release -p axiond -p axion-cli
 TARGET_DIR="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 
@@ -57,7 +57,10 @@ rm -rf /Applications/Axion.app
 mv /Applications/Axion.app.new /Applications/Axion.app
 xattr -dr com.apple.quarantine /Applications/Axion.app 2>/dev/null || true
 
-say "Installing LaunchAgent (dev.axion.axiond)"
+# Bind strictly to Tailscale IP (never 0.0.0.0 on public Wi-Fi); fallback to loopback.
+LOCAL_TS_IP="$(ifconfig | awk '/inet 100\./ {print $2; exit}')"
+LISTEN_ADDR="${LOCAL_TS_IP:-127.0.0.1}:4747"
+say "Installing hardened LaunchAgent (dev.axion.axiond listening on $LISTEN_ADDR)"
 PLIST="$HOME/Library/LaunchAgents/dev.axion.axiond.plist"
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -69,7 +72,7 @@ cat > "$PLIST" <<PLIST
   <array>
     <string>$AXION_HOME/bin/axiond</string>
     <string>--listen</string>
-    <string>0.0.0.0:4747</string>
+    <string>$LISTEN_ADDR</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -83,5 +86,5 @@ launchctl bootout "gui/$(id -u)/dev.axion.axiond" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 sleep 1
 
-say "Installed /Applications/Axion.app and started axiond"
+say "Installed /Applications/Axion.app and started hardened axiond"
 "$AXION_HOME/bin/axion" status || true

@@ -5,8 +5,8 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
 use axion_proto::{
-    FluxBridgeStatus, FluxSyncResult, ItemSummary, Method, RpcRequest, RpcResponse, SyncResult,
-    SyncStatus, VaultStatus,
+    AuditLogReport, FluxBridgeStatus, FluxSyncResult, ItemSummary, Method, RpcRequest, RpcResponse,
+    SecurityPosture, SyncResult, SyncStatus, VaultStatus,
 };
 use axion_vault::generator::{GeneratedSecret, PassphraseOptions, PasswordOptions};
 use axion_vault::health::HealthReport;
@@ -194,6 +194,36 @@ fn main() {
         "lock" => {
             let _: VaultStatus = unwrap_or_exit(call(Method::Lock));
             println!("Vault locked.");
+            Ok(())
+        }
+        "security" => {
+            let p: SecurityPosture = unwrap_or_exit(call(Method::SecurityInfo));
+            println!("Axion Security Posture");
+            println!("  Vault format:   {}", p.vault_format);
+            println!("  Key storage:    {} (protection: {})", p.key_source, p.protection);
+            println!("  Key RAM mlock:  {}", if p.memory_locked { "pinned (mlock)" } else { "unlocked/unpinned" });
+            println!("  Core dumps:     {}", if p.core_dumps_disabled { "disabled (RLIMIT_CORE=0)" } else { "default" });
+            println!("  Peer auth:      {}", p.peer_auth);
+            println!("  Peer listen:    {} (tailscale_only={})", p.listen_addr.as_deref().unwrap_or("disabled"), p.tailscale_only);
+            println!("  Audit chain:    {} ({} entries)", if p.audit_chain_valid { "VERIFIED" } else { "TAMPERED" }, p.audit_entries);
+            Ok(())
+        }
+        "audit" => {
+            let limit = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20);
+            let rep: AuditLogReport = unwrap_or_exit(call(Method::AuditLog { limit: Some(limit) }));
+            println!(
+                "Security Audit Chain: {} ({} total entries)",
+                if rep.chain_valid { "VERIFIED" } else { "TAMPERED!" },
+                rep.total_entries
+            );
+            for e in rep.entries {
+                println!("  #{:<4} {:<19} {:<16} {}", e.seq, e.event, e.actor, e.detail);
+            }
+            Ok(())
+        }
+        "migrate-keychain" => {
+            let res: serde_json::Value = unwrap_or_exit(call(Method::MigrateKeyToKeychain));
+            println!("Key migrated successfully: {}", res);
             Ok(())
         }
         other => Err(format!("unknown command '{other}' (run `axion --help`)")),

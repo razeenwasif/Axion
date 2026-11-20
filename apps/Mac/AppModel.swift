@@ -37,19 +37,43 @@ final class AppModel {
     var syncStatus: SyncStatus?
     var fluxStatus: FluxBridgeStatus?
     var healthReport: HealthReport?
+    var securityPosture: SecurityPosture?
+    var auditReport: AuditLogReport?
 
-    var items: [ItemSummary] = []
+    var items: [ItemSummary] = [] {
+        didSet { rebuildIndices() }
+    }
     var selectedID: String?
     var selectedItem: VaultItem?
     var selectedTotp: TotpCode?
 
-    var destination: NavDestination = .all
-    var searchQuery: String = ""
-    var sortOrder: SortOrder = .name
+    var destination: NavDestination = .all {
+        didSet { recomputeFiltered() }
+    }
+    var searchQuery: String = "" {
+        didSet { recomputeFiltered() }
+    }
+    var sortOrder: SortOrder = .name {
+        didSet { recomputeFiltered() }
+    }
+
+    // Precomputed indices (rebuilt only when items/filter/sort actually change).
+    private(set) var activeItems: [ItemSummary] = []
+    private(set) var trashedItems: [ItemSummary] = []
+    private(set) var filteredItems: [ItemSummary] = []
+    private(set) var allTags: [String] = []
+    private var categoryCounts: [ItemKind: Int] = [:]
+    private var searchHaystack: [String: String] = [:]
 
     var paletteOpen = false
     var editorMode: EditorMode?
-    var softLocked = false // Local Touch ID / session lock even in keychain mode
+    var softLocked = false
+    var screenCaptureShield: Bool = UserDefaults.standard.object(forKey: "axion.screenCaptureShield") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(screenCaptureShield, forKey: "axion.screenCaptureShield")
+            applyWindowProtection()
+        }
+    }
 
     var toastMessage: String?
     var toastIsError = false
@@ -57,8 +81,10 @@ final class AppModel {
 
     private var toastTask: Task<Void, Never>?
     private var clipboardTask: Task<Void, Never>?
+    private var lastSecretClipboardChangeCount: Int?
     private var pollTask: Task<Void, Never>?
     private var totpTask: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
     private var started = false
 
     enum EditorMode: Identifiable {
@@ -77,20 +103,45 @@ final class AppModel {
         (status?.locked ?? false) || softLocked
     }
 
-    var activeItems: [ItemSummary] {
-        items.filter { !$0.isTrashed }
+    func count(for kind: ItemKind) -> Int {
+        categoryCounts[kind] ?? 0
     }
 
-    var trashedItems: [ItemSummary] {
-        items.filter { $0.isTrashed }
+    // MARK: - Indexed Filtering & Sorting
+
+    private func rebuildIndices() {
+        var active: [ItemSummary] = []
+        var trashed: [ItemSummary] = []
+        var counts: [ItemKind: Int] = [:]
+        var tagSet: Set<String> = []
+        var haystack: [String: String] = [:]
+        active.reserveCapacity(items.count)
+        haystack.reserveCapacity(items.count)
+
+        for item in items {
+            let hay = "\(item.title)\n\(item.subtitle)\n\(item.primaryHost ?? "")\n\(item.tags.joined(separator: " "))\n\(A.singularLabel(for: item.kind))".lowercased()
+            haystack[item.id] = hay
+            if item.isTrashed {
+                trashed.append(item)
+            } else {
+                active.append(item)
+                counts[item.kind, default: 0] += 1
+                for t in item.tags {
+                    let trimmed = t.trimmingCharacters(in: .whitespaces)
+                    if !trimmed.isEmpty { tagSet.insert(trimmed) }
+                }
+            }
+        }
+
+        activeItems = active
+        trashedItems = trashed
+        categoryCounts = counts
+        allTags = tagSet.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        searchHaystack = haystack
+        recomputeFiltered()
     }
 
-    var allTags: [String] {
-        let set = Set(activeItems.flatMap(\.tags).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
-        return set.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    }
-
-    var filteredItems: [ItemSummary] {
+    private func recomputeFiltered() {
         var list: [ItemSummary]
         switch destination {
         case .all:
@@ -98,12 +149,13 @@ final class AppModel {
         case .favorites:
             list = activeItems.filter { $0.favorite || $0.pinned }
         case .recent:
-            list = activeItems.filter { $0.lastUsedMs > 0 || $0.updatedMs > 0 }
+            list = activeItems
+                .filter { $0.lastUsedMs > 0 || $0.updatedMs > 0 }
                 .sorted { max($0.lastUsedMs, $0.updatedMs) > max($1.lastUsedMs, $1.updatedMs) }
         case .category(let kind):
             list = activeItems.filter { $0.kind == kind }
         case .tag(let tag):
-            list = activeItems.filter { $0.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) }
+            list = activeItems.filter { $0.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
         case .trash:
             list = trashedItems
         case .health, .generator, .syncAndFlux:
@@ -112,13 +164,7 @@ final class AppModel {
 
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !q.isEmpty {
-            list = list.filter { item in
-                item.title.lowercased().contains(q)
-                    || item.subtitle.lowercased().contains(q)
-                    || (item.primaryHost?.lowercased().contains(q) ?? false)
-                    || item.tags.contains(where: { $0.lowercased().contains(q) })
-                    || A.singularLabel(for: item.kind).lowercased().contains(q)
-            }
+            list = list.filter { (searchHaystack[$0.id] ?? "").contains(q) }
         }
 
         if destination != .recent {
@@ -135,22 +181,82 @@ final class AppModel {
                 list.sort { max($0.lastUsedMs, $0.updatedMs) > max($1.lastUsedMs, $1.updatedMs) }
             }
         }
-        return list
+        filteredItems = list
     }
 
-    func count(for kind: ItemKind) -> Int {
-        activeItems.filter { $0.kind == kind }.count
-    }
-
-    // MARK: - Lifecycle
+    // MARK: - Lifecycle & OS Security Observers
 
     func start() {
         guard !started else { return }
         started = true
+        installSecurityObservers()
         Task {
+            applyWindowProtection()
             await connectAndLoad()
             startPolling()
             startTotpTicker()
+        }
+    }
+
+    func applyWindowProtection() {
+        guard let app = NSApp else { return }
+        let sharing: NSWindow.SharingType = screenCaptureShield ? .none : .readOnly
+        for win in app.windows {
+            win.sharingType = sharing
+        }
+    }
+
+    private func installSecurityObservers() {
+        let ws = NSWorkspace.shared.notificationCenter
+        let lockHandler: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.lockDueToSystemEvent()
+            }
+        }
+        observers.append(ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: lockHandler))
+        observers.append(ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: lockHandler))
+        observers.append(ws.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: lockHandler))
+        observers.append(
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.apple.screenIsLocked"),
+                object: nil,
+                queue: .main,
+                using: lockHandler
+            )
+        )
+        observers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.clearSecretClipboardIfOwned()
+                }
+            }
+        )
+        observers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.applyWindowProtection()
+                }
+            }
+        )
+    }
+
+    private func lockDueToSystemEvent() async {
+        clearSecretClipboardIfOwned()
+        selectedItem = nil
+        selectedTotp = nil
+        paletteOpen = false
+        if status?.protection == "password" {
+            status = try? await client.lock()
+        } else {
+            softLocked = true
         }
     }
 
@@ -161,7 +267,6 @@ final class AppModel {
             connection = .connected
             await refreshAll()
         } catch {
-            // Try starting local axiond if installed in ~/.axion/bin/axiond.
             tryLaunchLocalDaemon()
             try? await Task.sleep(for: .milliseconds(450))
             do {
@@ -190,24 +295,25 @@ final class AppModel {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(8))
+                try? await Task.sleep(for: .seconds(10))
                 guard let self else { break }
                 await self.refreshQuiet()
             }
         }
     }
 
+    /// Local 1Hz countdown ticker: only fetches from `axiond` when a TOTP period rolls over (30x fewer IPC calls).
     private func startTotpTicker() {
         totpTask?.cancel()
         totpTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self else { break }
-                if !self.isLocked, let item = self.selectedItem,
-                   self.itemHasTotp(item) {
-                    if let code = try? await self.client.getTotp(id: item.id) {
-                        self.selectedTotp = code
-                    }
+                guard !self.isLocked, let item = self.selectedItem, self.itemHasTotp(item) else { continue }
+                if let cur = self.selectedTotp, cur.remaining > 1 {
+                    self.selectedTotp = TotpCode(code: cur.code, period: cur.period, remaining: cur.remaining - 1)
+                } else if let fresh = try? await self.client.getTotp(id: item.id) {
+                    self.selectedTotp = fresh
                 }
             }
         }
@@ -247,6 +353,9 @@ final class AppModel {
                 if destination == .health {
                     healthReport = try? await client.healthAudit()
                 }
+                if destination == .syncAndFlux {
+                    await loadSecurity()
+                }
             } else {
                 items = []
                 selectedItem = nil
@@ -274,6 +383,24 @@ final class AppModel {
                     await loadSelected(id: sel)
                 }
             }
+        }
+    }
+
+    func loadSecurity() async {
+        async let secReq = client.securityInfo()
+        async let auditReq = client.auditLog(limit: 25)
+        securityPosture = try? await secReq
+        auditReport = try? await auditReq
+    }
+
+    func migrateToKeychain() async {
+        do {
+            _ = try await client.migrateKeyToKeychain()
+            await refreshAll()
+            await loadSecurity()
+            toast("Key migrated to macOS Keychain & key.bin shredded")
+        } catch {
+            toast(error.localizedDescription, isError: true)
         }
     }
 
@@ -328,6 +455,7 @@ final class AppModel {
     }
 
     func lockNow() async {
+        clearSecretClipboardIfOwned()
         if status?.protection == "password" {
             status = try? await client.lock()
         } else {
@@ -479,7 +607,7 @@ final class AppModel {
         healthReport = try? await client.healthAudit()
     }
 
-    // MARK: - Secure Clipboard with Auto-Clear
+    // MARK: - Secure Clipboard with Auto-Clear & Lock Wipe
 
     func copySecret(_ value: String, label: String, sensitive: Bool = true, itemID: String? = nil) {
         guard !value.isEmpty else { return }
@@ -488,9 +616,9 @@ final class AppModel {
         let item = NSPasteboardItem()
         item.setString(value, forType: .string)
         if sensitive {
-            // Standard macOS concealed/transient markers so clipboard history tools ignore secrets.
             item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
             item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+            item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType"))
         }
         pb.writeObjects([item])
         let expectedCount = pb.changeCount
@@ -500,19 +628,30 @@ final class AppModel {
         }
 
         let clearSecs = status?.clipboardClearSeconds ?? 30
-        if sensitive && clearSecs > 0 {
-            toast("Copied \(label) · clears in \(clearSecs)s")
-            clipboardTask?.cancel()
-            clipboardTask = Task {
-                try? await Task.sleep(for: .seconds(clearSecs))
-                guard !Task.isCancelled else { return }
-                if NSPasteboard.general.changeCount == expectedCount {
-                    NSPasteboard.general.clearContents()
+        if sensitive {
+            lastSecretClipboardChangeCount = expectedCount
+            if clearSecs > 0 {
+                toast("Copied \(label) · clears in \(clearSecs)s")
+                clipboardTask?.cancel()
+                clipboardTask = Task {
+                    try? await Task.sleep(for: .seconds(clearSecs))
+                    guard !Task.isCancelled else { return }
+                    self.clearSecretClipboardIfOwned()
                 }
+            } else {
+                toast("Copied \(label)")
             }
         } else {
             toast("Copied \(label)")
         }
+    }
+
+    func clearSecretClipboardIfOwned() {
+        guard let expected = lastSecretClipboardChangeCount else { return }
+        if NSPasteboard.general.changeCount == expected {
+            NSPasteboard.general.clearContents()
+        }
+        lastSecretClipboardChangeCount = nil
     }
 
     func quickCopyPrimarySecret(for id: String) async {

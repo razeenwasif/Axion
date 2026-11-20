@@ -10,17 +10,19 @@ peer-sync daemon designed to sit beside **Flux**, **Neutrino**, and **Graviton**
   API Keys (with one-click `.env` copy), SSH Keys, Crypto & Recovery Seed Phrases
   (blurred numbered word grid), Bank Accounts, and Secure Notes — plus unlimited
   custom fields and tags.
-- **Zero-Knowledge Encryption**: AES-256-GCM at rest with fresh CSPRNG 96-bit
-  nonces, zeroized memory buffers, optional Argon2id (64 MiB) Master Password key
-  wrapping, Touch ID lock screen, and auto-clearing concealed clipboard (`org.nspasteboard.ConcealedType`).
+- **Zero-Knowledge Encryption & Hardening (Pass 2)**:
+  - **`AXIONDB2` Storage**: AES-256-GCM with fresh 96-bit CSPRNG nonces, HKDF-SHA256 domain-separated subkeys (storage, sync, audit chain), and AAD-bound vault headers.
+  - **Memory & Process Protection**: `ZeroizeOnDrop` on every secret struct, `mlock` RAM pinning of the 256-bit vault key, `RLIMIT_CORE=0` core-dump disabling, and macOS Keychain storage (with secure file shredding of `key.bin`).
+  - **Brute-Force & UI Guards**: Argon2id (64 MiB) master-password wrapping with exponential unlock backoff, Touch ID lock screen & sensitive-action re-auth, `NSWindow.sharingType = .none` screen-capture shield, auto-lock on sleep/screen-lock, and concealed auto-clearing clipboard.
+  - **IPC & Audit Chain**: Owner-only `0600` Unix socket verified via `getpeereid` + `LOCAL_PEERPID`/`proc_pidpath`, bounded framing, and tamper-evident HMAC-SHA256 hash-chained audit log (`~/.axion/audit.jsonl`, `axion audit`, `axion security`).
 - **Flux Browser Password Manager Integration**:
-  - Live Unix-socket bridge (`~/.axion/axiond.sock`) wired into Flux (`flux-core/src/axion.rs`).
+  - Live Unix-socket bridge (`~/.axion/axiond.sock`) wired into Flux (`flux-core/src/axion.rs`) with socket safety checks, 2s read-only metadata caching, and `Zeroizing` secret buffers.
   - Logins saved in Axion appear & autofill directly inside Flux; passwords saved
     in Flux write through to Axion and sync across Macs automatically.
   - Direct import/push with Flux's encrypted `vault.bin` and live 2FA TOTP codes in Flux.
 - **Mac mini ↔ MacBook Encrypted Sync**:
-  - Direct authenticated peer-to-peer sync over Tailscale (`AXIONSY1` envelopes with
-    header metadata bound as AES-GCM AAD + deterministic LWW & tombstone merge).
+  - Bound strictly to Tailscale interface IPs (`100.64.0.0/10` + loopback allowlist — never `0.0.0.0`).
+  - Replay-protected **HMAC-SHA256 request signing** (sync secret never sent on wire, ±60s skew check, 120s nonce replay cache) carrying `AXIONSY2` E2E-encrypted LWW + tombstone envelopes.
   - Optional encrypted iCloud Drive mirror (`iCloud Drive/AxionVault/vault.axionsync`).
 - **Built-in Tools**: Vault Health Audit (entropy, reuse, missing 2FA, expiry),
   CSPRNG Password & Diceware Passphrase Studio, Command Palette (`⌘K`), Menu Bar

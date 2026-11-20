@@ -1,24 +1,39 @@
-//! Authenticated E2E encrypted peer sync server & client (Mac mini <-> MacBook)
-//! plus optional encrypted iCloud Drive mirror.
+//! Hardened E2E encrypted peer sync server & client (Mac mini <-> MacBook):
+//! - Source IP allowlist: Tailscale CGNAT (`100.64.0.0/10`) and loopback only
+//! - HMAC-SHA256 request signing (sync secret NEVER travels on the wire)
+//! - ±60s timestamp skew guard + bounded 120s nonce anti-replay cache
+//! - Bounded concurrent connections (max 8) + per-IP rate limiting
+//! - Authenticated `AXIONSY2` (HKDF-SHA256 + AES-256-GCM + AAD) envelopes
+//! - Optional encrypted iCloud Drive mirror
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::Ordering;
+use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axion_proto::SyncResult;
 use axion_vault::sync::{peek_envelope_header, MergeStats};
-use axion_vault::unix_ms;
+use axion_vault::{encode_hex, random_bytes, unix_ms};
+use hmac::{Hmac, Mac};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::audit::constant_time_eq;
 use crate::state::{icloud_sync_path, write_secret_atomic, DaemonState};
 
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_HEADER_LINE_BYTES: usize = 4096;
+const MAX_HEADERS: usize = 32;
 const IO_TIMEOUT: Duration = Duration::from_secs(6);
+const MAX_PEER_CONNS: usize = 8;
+const MAX_SKEW_SECS: i64 = 60;
+const NONCE_TTL_SECS: u64 = 120;
+const RATE_LIMIT_PER_MIN: u32 = 90;
 
 #[derive(Serialize, Deserialize)]
 struct PeerHealth {
@@ -28,18 +43,92 @@ struct PeerHealth {
     updated_ms: u64,
 }
 
-/// Constant-time comparison of bearer secrets by hashing both to 32-byte SHA-256 digests.
-fn token_matches(expected: &str, provided: &str) -> bool {
-    if expected.is_empty() || provided.is_empty() {
-        return false;
+struct PeerGuard {
+    active_conns: AtomicUsize,
+    seen_nonces: Mutex<HashMap<String, u64>>,
+    rate_limits: Mutex<HashMap<IpAddr, (u64, u32)>>,
+}
+
+impl PeerGuard {
+    fn new() -> Self {
+        Self {
+            active_conns: AtomicUsize::new(0),
+            seen_nonces: Mutex::new(HashMap::new()),
+            rate_limits: Mutex::new(HashMap::new()),
+        }
     }
-    let a = Sha256::digest(expected.as_bytes());
-    let b = Sha256::digest(provided.as_bytes());
-    let mut diff = 0u8;
-    for i in 0..32 {
-        diff |= a[i] ^ b[i];
+
+    fn admit_ip_rate(&self, ip: IpAddr, now_s: u64) -> bool {
+        let mut map = self.rate_limits.lock();
+        map.retain(|_, (win, _)| now_s.saturating_sub(*win) < 120);
+        let entry = map.entry(ip).or_insert((now_s, 0));
+        if now_s.saturating_sub(entry.0) >= 60 {
+            *entry = (now_s, 1);
+            true
+        } else if entry.1 >= RATE_LIMIT_PER_MIN {
+            false
+        } else {
+            entry.1 += 1;
+            true
+        }
     }
-    diff == 0
+
+    fn record_nonce_fresh(&self, nonce: &str, now_s: u64) -> bool {
+        if nonce.len() < 16 || nonce.len() > 128 {
+            return false;
+        }
+        let mut cache = self.seen_nonces.lock();
+        cache.retain(|_, ts| now_s.saturating_sub(*ts) <= NONCE_TTL_SECS);
+        if cache.len() > 4096 || cache.contains_key(nonce) {
+            return false;
+        }
+        cache.insert(nonce.to_string(), now_s);
+        true
+    }
+}
+
+fn unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Only allow Tailscale CGNAT (`100.64.0.0/10`) or loopback (`127.0.0.0/8`, `::1`).
+fn is_allowed_peer_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            if v4.is_loopback() {
+                return true;
+            }
+            let oct = v4.octets();
+            oct[0] == 100 && (oct[1] & 0b1100_0000) == 64
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                return true;
+            }
+            // Tailscale IPv6 ULA prefix fd7a:115c:a1e0::/48
+            let seg = v6.segments();
+            seg[0] == 0xfd7a && seg[1] == 0x115c && seg[2] == 0xa1e0
+        }
+    }
+}
+
+fn compute_request_sig(
+    secret: &str,
+    method: &str,
+    path: &str,
+    ts: &str,
+    nonce: &str,
+    body: &[u8],
+) -> String {
+    let body_hash = encode_hex(&Sha256::digest(body));
+    let canonical = format!("{method}\n{path}\n{ts}\n{nonce}\n{body_hash}");
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
+    mac.update(canonical.as_bytes());
+    encode_hex(&mac.finalize().into_bytes())
 }
 
 pub fn spawn_peer_server(state: Arc<DaemonState>) {
@@ -47,6 +136,7 @@ pub fn spawn_peer_server(state: Arc<DaemonState>) {
     let Some(addr) = listen.filter(|s| !s.trim().is_empty()) else {
         return;
     };
+    let guard = Arc::new(PeerGuard::new());
     thread::spawn(move || {
         let listener = match TcpListener::bind(&addr) {
             Ok(l) => l,
@@ -55,15 +145,44 @@ pub fn spawn_peer_server(state: Arc<DaemonState>) {
                 return;
             }
         };
-        eprintln!("axiond: peer sync listening on {addr}");
+        eprintln!("axiond: hardened peer sync listening on {addr} (Tailscale-only + HMAC-SHA256)");
         for stream in listener.incoming().flatten() {
+            let Ok(peer_addr) = stream.peer_addr() else {
+                continue;
+            };
+            let ip = peer_addr.ip();
+            if !is_allowed_peer_ip(ip) {
+                state.record_audit("peer_sync_rejected", &ip.to_string(), "blocked non-Tailscale source IP");
+                continue;
+            }
+            if !guard.admit_ip_rate(ip, unix_secs()) {
+                state.record_audit("peer_sync_rejected", &ip.to_string(), "rate limit exceeded");
+                continue;
+            }
+            if guard.active_conns.fetch_add(1, Ordering::AcqRel) >= MAX_PEER_CONNS {
+                guard.active_conns.fetch_sub(1, Ordering::AcqRel);
+                continue;
+            }
             let st = Arc::clone(&state);
-            thread::spawn(move || handle_http_conn(st, stream));
+            let gd = Arc::clone(&guard);
+            thread::spawn(move || {
+                handle_http_conn(st, gd.clone(), stream, ip);
+                gd.active_conns.fetch_sub(1, Ordering::AcqRel);
+            });
         }
     });
 }
 
-fn handle_http_conn(state: Arc<DaemonState>, mut stream: TcpStream) {
+fn read_bounded_line<R: BufRead>(reader: &mut R, max: usize) -> Option<String> {
+    let mut buf = Vec::new();
+    let n = reader.take(max as u64).read_until(b'\n', &mut buf).ok()?;
+    if n == 0 {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+fn handle_http_conn(state: Arc<DaemonState>, guard: Arc<PeerGuard>, mut stream: TcpStream, ip: IpAddr) {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
 
@@ -71,21 +190,22 @@ fn handle_http_conn(state: Arc<DaemonState>, mut stream: TcpStream) {
         return;
     };
     let mut reader = BufReader::new(cloned);
-    let mut req_line = String::new();
-    if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+    let Some(req_line) = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) else {
         return;
-    }
+    };
     let mut parts = req_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("");
 
     let mut content_len: usize = 0;
-    let mut auth_header = String::new();
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+    let mut ts_hdr = String::new();
+    let mut nonce_hdr = String::new();
+    let mut sig_hdr = String::new();
+
+    for _ in 0..MAX_HEADERS {
+        let Some(line) = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) else {
             break;
-        }
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             break;
@@ -93,22 +213,14 @@ fn handle_http_conn(state: Arc<DaemonState>, mut stream: TcpStream) {
         if let Some((k, v)) = trimmed.split_once(':') {
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim();
-            if key == "content-length" {
-                content_len = val.parse().unwrap_or(0);
-            } else if key == "authorization" {
-                auth_header = val.to_string();
+            match key.as_str() {
+                "content-length" => content_len = val.parse().unwrap_or(0),
+                "x-axion-timestamp" => ts_hdr = val.to_string(),
+                "x-axion-nonce" => nonce_hdr = val.to_string(),
+                "x-axion-signature" => sig_hdr = val.to_string(),
+                _ => {}
             }
         }
-    }
-
-    let expected = state.peer.read().sync_token.clone();
-    let provided = auth_header
-        .strip_prefix("Bearer ")
-        .or_else(|| auth_header.strip_prefix("bearer "))
-        .unwrap_or("");
-    if !token_matches(&expected, provided) {
-        send_http(&mut stream, 401, "application/json", br#"{"error":"unauthorized"}"#);
-        return;
     }
 
     if content_len > MAX_BODY_BYTES {
@@ -119,6 +231,27 @@ fn handle_http_conn(state: Arc<DaemonState>, mut stream: TcpStream) {
     let mut body = vec![0u8; content_len];
     if content_len > 0 && reader.read_exact(&mut body).is_err() {
         send_http(&mut stream, 400, "application/json", br#"{"error":"truncated body"}"#);
+        return;
+    }
+
+    // Verify timestamp skew, nonce uniqueness, and HMAC-SHA256 signature.
+    let now_s = unix_secs();
+    let parsed_ts = ts_hdr.parse::<i64>().ok();
+    let skew_ok = parsed_ts.is_some_and(|t| (t - now_s as i64).abs() <= MAX_SKEW_SECS);
+    let secret = state.peer.read().sync_token.clone();
+    let expected_sig = compute_request_sig(&secret, method, path, &ts_hdr, &nonce_hdr, &body);
+
+    if secret.is_empty()
+        || !skew_ok
+        || !constant_time_eq(sig_hdr.as_bytes(), expected_sig.as_bytes())
+        || !guard.record_nonce_fresh(&nonce_hdr, now_s)
+    {
+        state.record_audit(
+            "peer_sync_rejected",
+            &ip.to_string(),
+            &format!("invalid HMAC or replay on {method} {path}"),
+        );
+        send_http(&mut stream, 401, "application/json", br#"{"error":"unauthorized"}"#);
         return;
     }
 
@@ -143,6 +276,13 @@ fn handle_http_conn(state: Arc<DaemonState>, mut stream: TcpStream) {
         },
         ("POST", "/v1/envelope") => match state.ingest_envelope(&body) {
             Ok(stats) => {
+                if stats.changed() {
+                    state.record_audit(
+                        "peer_sync_ok",
+                        &ip.to_string(),
+                        &format!("+{} ~{} -{}", stats.added, stats.updated, stats.deleted),
+                    );
+                }
                 let resp = serde_json::json!({
                     "ok": true,
                     "stats": stats,
@@ -152,6 +292,7 @@ fn handle_http_conn(state: Arc<DaemonState>, mut stream: TcpStream) {
                 send_http(&mut stream, 200, "application/json", resp.as_bytes());
             }
             Err(e) => {
+                state.record_audit("peer_sync_rejected", &ip.to_string(), &e);
                 let msg = serde_json::json!({ "error": e }).to_string();
                 send_http(&mut stream, 400, "application/json", msg.as_bytes());
             }
@@ -178,7 +319,7 @@ fn send_http(stream: &mut TcpStream, code: u16, content_type: &str, body: &[u8])
     let _ = stream.flush();
 }
 
-/// Minimal HTTP/1.1 client over raw TCP (for Tailscale/LAN peer URLs like `http://100.97.247.34:4747`).
+/// Signed HTTP/1.1 client over Tailscale TCP (secret never sent on wire).
 fn http_request(
     base_url: &str,
     token: &str,
@@ -199,6 +340,9 @@ fn http_request(
     let addr = addrs
         .next()
         .ok_or_else(|| format!("no address for {host_port}"))?;
+    if !is_allowed_peer_ip(addr.ip()) {
+        return Err(format!("refusing to sync with non-Tailscale IP {}", addr.ip()));
+    }
 
     let mut stream =
         TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| e.to_string())?;
@@ -206,8 +350,19 @@ fn http_request(
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
 
     let payload = body.unwrap_or(&[]);
+    let ts = unix_secs().to_string();
+    let nonce = encode_hex(&random_bytes::<16>());
+    let sig = compute_request_sig(token, method, path, &ts, &nonce, payload);
+
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "{method} {path} HTTP/1.1\r\n\
+         Host: {host_port}\r\n\
+         X-Axion-Timestamp: {ts}\r\n\
+         X-Axion-Nonce: {nonce}\r\n\
+         X-Axion-Signature: {sig}\r\n\
+         Content-Type: application/octet-stream\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n",
         payload.len()
     );
     stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
@@ -217,10 +372,8 @@ fn http_request(
     stream.flush().map_err(|e| e.to_string())?;
 
     let mut reader = BufReader::new(stream);
-    let mut status_line = String::new();
-    reader
-        .read_line(&mut status_line)
-        .map_err(|e| e.to_string())?;
+    let status_line = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES)
+        .ok_or_else(|| "empty peer response".to_string())?;
     let code: u16 = status_line
         .split_whitespace()
         .nth(1)
@@ -228,11 +381,10 @@ fn http_request(
         .ok_or_else(|| format!("malformed peer response: {status_line}"))?;
 
     let mut content_len: Option<usize> = None;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+    for _ in 0..MAX_HEADERS {
+        let Some(line) = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) else {
             break;
-        }
+        };
         let t = line.trim();
         if t.is_empty() {
             break;
@@ -267,7 +419,7 @@ pub fn sync_now(state: &DaemonState) -> Result<SyncResult, String> {
     let mut icloud_synced = false;
     let mut peer_online = false;
 
-    // 1. Optional encrypted iCloud Drive mirror (pull -> merge -> push if digest differs).
+    // 1. Optional encrypted iCloud Drive mirror.
     if state.meta.read().icloud_mirror {
         if let Some(path) = icloud_sync_path() {
             if let Ok(remote_blob) = fs::read(&path) {
@@ -300,7 +452,7 @@ pub fn sync_now(state: &DaemonState) -> Result<SyncResult, String> {
         }
     }
 
-    // 2. Direct Mac mini <-> MacBook peer sync over Tailscale/LAN.
+    // 2. Direct Mac mini <-> MacBook peer sync over Tailscale (HMAC-SHA256 signed).
     let peer = state.peer.read().clone();
     if let Some(peer_url) = peer.peer_url.filter(|s| !s.trim().is_empty()) {
         match http_request(&peer_url, &peer.sync_token, "GET", "/v1/health", None) {
@@ -310,7 +462,6 @@ pub fn sync_now(state: &DaemonState) -> Result<SyncResult, String> {
                     .map_err(|e| format!("bad peer health JSON: {e}"))?;
                 let local_digest = state.cached_digest.read().clone();
 
-                // Pull if remote digest differs and is non-empty.
                 if !health.digest.is_empty() && health.digest != local_digest {
                     if let Ok((200, env)) =
                         http_request(&peer_url, &peer.sync_token, "GET", "/v1/envelope", None)
@@ -322,7 +473,6 @@ pub fn sync_now(state: &DaemonState) -> Result<SyncResult, String> {
                     }
                 }
 
-                // Push if our post-merge digest differs from remote's.
                 let post_digest = state.cached_digest.read().clone();
                 if !post_digest.is_empty() && post_digest != health.digest {
                     if let Ok(env) = state.current_envelope() {
@@ -381,13 +531,11 @@ pub fn sync_now(state: &DaemonState) -> Result<SyncResult, String> {
     })
 }
 
-/// Background worker: auto-lock watchdog + periodic peer sync + immediate push on local edits.
 pub fn spawn_background_workers(state: Arc<DaemonState>) {
     thread::spawn(move || {
         let mut last_dirty = state.dirty_gen.load(Ordering::Relaxed);
         let mut ticks: u64 = 0;
 
-        // Initial sync shortly after boot so both Macs converge immediately.
         thread::sleep(Duration::from_secs(2));
         let _ = sync_now(&state);
 
@@ -395,12 +543,10 @@ pub fn spawn_background_workers(state: Arc<DaemonState>) {
             thread::sleep(Duration::from_secs(1));
             ticks += 1;
 
-            // Idle auto-lock check every 5s.
             if ticks % 5 == 0 {
                 let _ = state.maybe_autolock();
             }
 
-            // Immediate push when local vault changed.
             let cur_dirty = state.dirty_gen.load(Ordering::Relaxed);
             if cur_dirty != last_dirty {
                 last_dirty = cur_dirty;
@@ -408,7 +554,6 @@ pub fn spawn_background_workers(state: Arc<DaemonState>) {
                 continue;
             }
 
-            // Periodic sync heartbeat every 15 seconds.
             if ticks % 15 == 0 {
                 let has_peer = state
                     .peer

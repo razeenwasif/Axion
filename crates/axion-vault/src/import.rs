@@ -156,10 +156,34 @@ pub fn export_flux_vault(vault: &Vault) -> FluxVault {
     FluxVault { entries }
 }
 
-/// Merge Flux credentials into an Axion vault, matching existing items by `flux_id`
-/// or `(host, username)` so re-syncing never duplicates logins.
+/// Merge Flux credentials into an Axion vault in O(N) time using HashMap indices,
+/// matching existing items by `id`, `flux_id`, or exact `(primary_host, username, password)`
+/// so distinct passwords on the same site/username are never collapsed.
 pub fn merge_flux_credentials(vault: &mut Vault, creds: Vec<FluxCredential>) -> usize {
+    let mut by_id: HashMap<String, usize> = HashMap::with_capacity(vault.items.len());
+    let mut by_flux_id: HashMap<String, usize> = HashMap::with_capacity(vault.items.len());
+    let mut by_exact: HashMap<(String, String, String), usize> =
+        HashMap::with_capacity(vault.items.len());
+
+    for (idx, it) in vault.items.iter().enumerate() {
+        if it.is_trashed() {
+            continue;
+        }
+        by_id.insert(it.id.clone(), idx);
+        if let ItemPayload::Login(l) = &it.payload {
+            if let Some(fid) = &l.flux_id {
+                by_flux_id.insert(fid.clone(), idx);
+            }
+            if let Some(host) = it.primary_host() {
+                if !l.username.is_empty() {
+                    by_exact.insert((host, l.username.to_ascii_lowercase(), l.password.clone()), idx);
+                }
+            }
+        }
+    }
+
     let mut imported = 0usize;
+    let now = unix_ms();
     for c in creds {
         if c.password.trim().is_empty() && c.username.trim().is_empty() {
             continue;
@@ -171,60 +195,65 @@ pub fn merge_flux_credentials(vault: &mut Vault, creds: Vec<FluxCredential>) -> 
         };
         let inc_host = incoming.primary_host();
 
-        // Find matching active login by id, flux_id, or exact (primary_host + username + password)
-        // so distinct passwords on the same site/username are never collapsed.
-        let existing_idx = vault.items.iter().position(|it| {
-            if it.is_trashed() {
-                return false;
-            }
-            if it.id == incoming.id {
-                return true;
-            }
-            if let ItemPayload::Login(l) = &it.payload {
-                if inc_flux_id.is_some() && l.flux_id == inc_flux_id {
-                    return true;
+        let existing_idx = by_id
+            .get(&incoming.id)
+            .copied()
+            .or_else(|| inc_flux_id.as_ref().and_then(|f| by_flux_id.get(f).copied()))
+            .or_else(|| {
+                let h = inc_host.as_ref()?;
+                if inc_user.is_empty() {
+                    return None;
                 }
-                if inc_host.is_some()
-                    && it.primary_host() == inc_host
-                    && !inc_user.is_empty()
-                    && l.username.eq_ignore_ascii_case(&inc_user)
-                    && l.password == inc_pass
-                {
-                    return true;
-                }
-            }
-            false
-        });
+                by_exact
+                    .get(&(h.clone(), inc_user.to_ascii_lowercase(), inc_pass.clone()))
+                    .copied()
+            });
 
         if let Some(idx) = existing_idx {
             let slot = &mut vault.items[idx];
             if let (ItemPayload::Login(dst), ItemPayload::Login(src)) =
-                (&mut slot.payload, incoming.payload)
+                (&mut slot.payload, &incoming.payload)
             {
                 if dst.password.is_empty() && !src.password.is_empty() {
-                    dst.password = src.password;
+                    dst.password = src.password.clone();
                 }
                 if dst.totp.is_empty() && !src.totp.is_empty() {
-                    dst.totp = src.totp;
+                    dst.totp = src.totp.clone();
                 }
-                for u in src.urls {
-                    if !dst.urls.iter().any(|e| e == &u) {
-                        dst.urls.push(u);
+                for u in &src.urls {
+                    if !dst.urls.iter().any(|e| e == u) {
+                        dst.urls.push(u.clone());
                     }
                 }
                 if dst.flux_id.is_none() {
-                    dst.flux_id = src.flux_id;
+                    dst.flux_id = src.flux_id.clone();
                 }
             }
             if slot.notes.is_empty() && !incoming.notes.is_empty() {
-                slot.notes = incoming.notes;
+                slot.notes = incoming.notes.clone();
             }
             if !slot.tags.iter().any(|t| t == "flux") {
                 slot.tags.push("flux".into());
             }
-            slot.updated_ms = unix_ms();
+            slot.updated_ms = now;
         } else {
-            vault.upsert(incoming);
+            let new_idx = vault.items.len();
+            let id_key = incoming.id.clone();
+            let saved = vault.upsert(incoming);
+            let actual_idx = vault
+                .items
+                .iter()
+                .position(|i| i.id == saved.id)
+                .unwrap_or(new_idx);
+            by_id.insert(id_key, actual_idx);
+            if let Some(fid) = inc_flux_id {
+                by_flux_id.insert(fid, actual_idx);
+            }
+            if let Some(h) = inc_host {
+                if !inc_user.is_empty() {
+                    by_exact.insert((h, inc_user.to_ascii_lowercase(), inc_pass), actual_idx);
+                }
+            }
         }
         imported += 1;
     }

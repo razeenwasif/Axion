@@ -19,13 +19,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use aes_gcm::aead::generic_array::GenericArray;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::Aes256Gcm;
+use hkdf::Hkdf;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
+use sha2::Sha256;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-pub const VAULT_SCHEMA_VERSION: u32 = 1;
+pub const VAULT_SCHEMA_VERSION: u32 = 2;
+pub const VAULT_DB_MAGIC: &[u8; 8] = b"AXIONDB2";
 pub const EXPORT_MAGIC: &[u8; 8] = b"AXIONVT1";
 pub const FLUX_EXPORT_MAGIC: &[u8; 8] = b"FLUXVLT1";
+
+const DOMAIN_VAULT_STORAGE: &[u8] = b"axion-v2-vault-storage";
+const DOMAIN_SYNC_ENVELOPE: &[u8] = b"axion-v2-sync-envelope";
+const DOMAIN_AUDIT_CHAIN: &[u8] = b"axion-v2-audit-chain";
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
@@ -71,11 +78,12 @@ pub enum FieldKind {
     Date,
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct CustomField {
     pub id: String,
     pub label: String,
     pub value: String,
+    #[zeroize(skip)]
     pub kind: FieldKind,
 }
 
@@ -97,7 +105,7 @@ impl std::fmt::Debug for CustomField {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct LoginData {
     #[serde(default)]
     pub username: String,
@@ -113,7 +121,7 @@ pub struct LoginData {
     pub flux_id: Option<String>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct CardData {
     #[serde(default)]
     pub cardholder: String,
@@ -133,7 +141,7 @@ pub struct CardData {
     pub billing_zip: String,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct IdentityData {
     #[serde(default)]
     pub full_name: String,
@@ -157,7 +165,7 @@ pub struct IdentityData {
     pub expiry_date: String,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct ApiKeyData {
     #[serde(default)]
     pub provider: String,
@@ -176,7 +184,7 @@ pub struct ApiKeyData {
     pub expires_at: String,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct SshKeyData {
     #[serde(default)]
     pub key_type: String,
@@ -192,7 +200,7 @@ pub struct SshKeyData {
     pub host_alias: String,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct CryptoRecoveryData {
     #[serde(default)]
     pub network: String,
@@ -206,7 +214,7 @@ pub struct CryptoRecoveryData {
     pub backup_codes: Vec<String>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct BankAccountData {
     #[serde(default)]
     pub bank_name: String,
@@ -224,7 +232,7 @@ pub struct BankAccountData {
     pub iban: String,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct SecureNoteData {
     #[serde(default)]
     pub subtitle: String,
@@ -232,7 +240,7 @@ pub struct SecureNoteData {
     pub body: String,
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ItemPayload {
     Login(LoginData),
@@ -260,7 +268,7 @@ impl ItemPayload {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct VaultItem {
     pub id: String,
     pub title: String,
@@ -609,7 +617,7 @@ pub fn match_urls_for_host(
     related
 }
 
-/// The complete decrypted Axion vault.
+/// The complete decrypted Axion vault. Wiped in memory when dropped or locked.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Vault {
     #[serde(default = "default_version")]
@@ -621,6 +629,23 @@ pub struct Vault {
     /// Permanent deletion tombstones (`item_id -> deleted_ms`) so deletes propagate across Macs.
     #[serde(default)]
     pub tombstones: HashMap<String, u64>,
+}
+
+impl Drop for Vault {
+    fn drop(&mut self) {
+        self.vault_id.zeroize();
+        for item in &mut self.items {
+            item.zeroize();
+        }
+        self.items.clear();
+        self.tombstones.clear();
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct VaultDbHeader {
+    version: u32,
+    vault_id: String,
 }
 
 fn default_version() -> u32 {
@@ -642,6 +667,27 @@ impl Default for Vault {
     }
 }
 
+/// Derive a domain-separated 256-bit subkey via HKDF-SHA256.
+pub fn derive_subkey(master_key: &[u8; 32], domain: &[u8]) -> Zeroizing<[u8; 32]> {
+    let hk = Hkdf::<Sha256>::new(Some(b"axion-hkdf-salt-v2"), master_key);
+    let mut okm = Zeroizing::new([0u8; 32]);
+    hk.expand(domain, okm.as_mut())
+        .expect("32-byte HKDF output is always valid");
+    okm
+}
+
+pub fn vault_storage_key(master_key: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    derive_subkey(master_key, DOMAIN_VAULT_STORAGE)
+}
+
+pub fn sync_envelope_key(master_key: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    derive_subkey(master_key, DOMAIN_SYNC_ENVELOPE)
+}
+
+pub fn audit_chain_key(master_key: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    derive_subkey(master_key, DOMAIN_AUDIT_CHAIN)
+}
+
 impl Vault {
     pub fn new() -> Self {
         Self::default()
@@ -656,13 +702,56 @@ impl Vault {
         }
     }
 
-    pub fn encrypt(&self, key: &[u8; 32]) -> Result<Vec<u8>, VaultError> {
+    /// Seal vault into `AXIONDB2` with HKDF domain-separated storage subkey + header AAD.
+    pub fn encrypt(&self, master_key: &[u8; 32]) -> Result<Vec<u8>, VaultError> {
         let json = Zeroizing::new(serde_json::to_vec(self)?);
-        seal(key, &json)
+        self.encrypt_serialized(master_key, &json)
     }
 
-    pub fn decrypt(key: &[u8; 32], blob: &[u8]) -> Result<Self, VaultError> {
-        let pt = Zeroizing::new(open(key, blob)?);
+    /// Seal pre-serialized vault JSON (avoids double serialization during persist + sync).
+    pub fn encrypt_serialized(
+        &self,
+        master_key: &[u8; 32],
+        plaintext_json: &[u8],
+    ) -> Result<Vec<u8>, VaultError> {
+        let subkey = vault_storage_key(master_key);
+        let hdr = VaultDbHeader {
+            version: VAULT_SCHEMA_VERSION,
+            vault_id: self.vault_id.clone(),
+        };
+        let hdr_bytes = serde_json::to_vec(&hdr)?;
+        let body = seal_with_aad(&subkey, plaintext_json, &hdr_bytes)?;
+        let mut out = Vec::with_capacity(VAULT_DB_MAGIC.len() + 4 + hdr_bytes.len() + body.len());
+        out.extend_from_slice(VAULT_DB_MAGIC);
+        out.extend_from_slice(&(hdr_bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(&hdr_bytes);
+        out.extend_from_slice(&body);
+        Ok(out)
+    }
+
+    /// Decrypt `AXIONDB2` (HKDF subkey + AAD) or transparently open legacy v1 blobs.
+    pub fn decrypt(master_key: &[u8; 32], blob: &[u8]) -> Result<Self, VaultError> {
+        if let Some(rest) = blob.strip_prefix(VAULT_DB_MAGIC) {
+            if rest.len() < 4 {
+                return Err(VaultError::Crypto);
+            }
+            let hdr_len = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+            if hdr_len > 16_384 || rest.len() < 4 + hdr_len {
+                return Err(VaultError::Crypto);
+            }
+            let hdr_bytes = &rest[4..4 + hdr_len];
+            let body = &rest[4 + hdr_len..];
+            let hdr: VaultDbHeader = serde_json::from_slice(hdr_bytes)?;
+            let subkey = vault_storage_key(master_key);
+            let pt = Zeroizing::new(open_with_aad(&subkey, body, hdr_bytes)?);
+            let vault: Self = serde_json::from_slice(&pt)?;
+            if !hdr.vault_id.is_empty() && vault.vault_id != hdr.vault_id {
+                return Err(VaultError::Crypto);
+            }
+            return Ok(vault);
+        }
+        // Legacy v1 fallback (seamless upgrade on next save).
+        let pt = Zeroizing::new(open(master_key, blob)?);
         Ok(serde_json::from_slice(&pt)?)
     }
 
@@ -976,5 +1065,46 @@ mod tests {
         let recovered = unwrap_key("correct horse battery staple", &wrap).unwrap();
         assert_eq!(recovered, dk);
         assert!(unwrap_key("wrong password", &wrap).is_err());
+    }
+
+    #[test]
+    fn hkdf_domain_separation_and_v1_compat() {
+        let mk = new_key();
+        let k_db = vault_storage_key(&mk);
+        let k_sync = sync_envelope_key(&mk);
+        let k_audit = audit_chain_key(&mk);
+        assert_ne!(*k_db, mk);
+        assert_ne!(*k_db, *k_sync);
+        assert_ne!(*k_sync, *k_audit);
+
+        // Encrypt using AXIONDB2 and ensure header tampering fails AAD check.
+        let mut v = Vault::with_id("vault-42".into());
+        v.upsert(VaultItem {
+            id: "a".into(),
+            title: "Test".into(),
+            payload: ItemPayload::SecureNote(SecureNoteData {
+                subtitle: String::new(),
+                body: "hello".into(),
+            }),
+            notes: String::new(),
+            tags: vec![],
+            favorite: false,
+            pinned: false,
+            custom_fields: vec![],
+            created_ms: 1,
+            updated_ms: 1,
+            last_used_ms: 0,
+            trashed_ms: None,
+        });
+        let mut v2_blob = v.encrypt(&mk).unwrap();
+        assert!(v2_blob.starts_with(VAULT_DB_MAGIC));
+        assert_eq!(Vault::decrypt(&mk, &v2_blob).unwrap().items.len(), 1);
+        v2_blob[14] ^= 0x01; // flip a header byte
+        assert!(Vault::decrypt(&mk, &v2_blob).is_err());
+
+        // Legacy v1 blob (raw seal with master key) still decrypts seamlessly.
+        let raw_json = serde_json::to_vec(&v).unwrap();
+        let v1_blob = seal(&mk, &raw_json).unwrap();
+        assert_eq!(Vault::decrypt(&mk, &v1_blob).unwrap().items.len(), 1);
     }
 }

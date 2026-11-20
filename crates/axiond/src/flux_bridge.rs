@@ -381,7 +381,7 @@ pub fn flux_upsert_login(state: &DaemonState, cred: FluxCredential) -> Result<St
             trashed_ms: None,
         };
         let saved = v.upsert(item);
-        saved.id
+        saved.id.clone()
     })
 }
 
