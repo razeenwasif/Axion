@@ -6,6 +6,7 @@ import Security
 /// securely access the paired vault key, sync configuration, and encrypted `AXIONSY2` blob.
 public enum AxionSharedStore {
     public static let appGroupID = "group.dev.axion.shared"
+    public static let keychainAccessGroup = "C63K728GC6.group.dev.axion.shared"
     private static let service = "dev.axion.mobile"
     private static let pairingAccount = "pairing-bundle-v1"
     private static let envelopeFilename = "vault-cache.axionsync"
@@ -64,7 +65,7 @@ public enum AxionSharedStore {
             kSecAttrAccount as String: account,
         ]
         #if os(iOS)
-        q[kSecAttrAccessGroup as String] = appGroupID
+        q[kSecAttrAccessGroup as String] = keychainAccessGroup
         #endif
         return q
     }
@@ -108,6 +109,8 @@ public enum AxionSharedStore {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         if SecItemCopyMatching(fallback as CFDictionary, &out) == errSecSuccess, let data = out as? Data {
+            // Seamlessly migrate any pre-existing app-private Keychain entry into the shared AutoFill access group.
+            try? writeKeychain(account: account, data: data)
             return data
         }
         return nil

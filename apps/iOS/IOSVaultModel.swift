@@ -158,6 +158,7 @@ final class IOSVaultModel {
     func loadCachedVault() {
         do {
             vault = try AxionSharedStore.loadDecryptedVault()
+            Task { await refreshAutoFillStore() }
         } catch {
             toast(error.localizedDescription, isError: true)
         }
