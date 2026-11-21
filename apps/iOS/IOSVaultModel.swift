@@ -27,6 +27,7 @@ final class IOSVaultModel {
     var searchQuery = ""
     var selectedCategory: ItemKind? = nil
     var favoritesOnly = false
+    var deepLinkedItem: VaultItem?
 
     private var toastTask: Task<Void, Never>?
 
@@ -158,10 +159,81 @@ final class IOSVaultModel {
     func loadCachedVault() {
         do {
             vault = try AxionSharedStore.loadDecryptedVault()
+            publishWidgetSnapshot()
             Task { await refreshAutoFillStore() }
         } catch {
             toast(error.localizedDescription, isError: true)
         }
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "axion" else { return }
+        let host = (url.host ?? "").lowercased()
+        let pathParts = url.pathComponents.filter { $0 != "/" }
+        switch host {
+        case "home":
+            selectedTab = .home
+        case "search":
+            selectedCategory = nil
+            favoritesOnly = false
+            selectedTab = .vault
+        case "generator":
+            selectedTab = .generator
+        case "sync":
+            selectedTab = .sync
+            Task { await syncNow(silent: false) }
+        case "category":
+            if let raw = pathParts.first, let kind = ItemKind(rawValue: raw) {
+                openCategory(kind)
+            } else {
+                openCategory(nil)
+            }
+        case "item":
+            if let itemId = pathParts.first, let item = activeItems.first(where: { $0.id == itemId }) {
+                selectedTab = .vault
+                deepLinkedItem = item
+            } else {
+                selectedTab = .vault
+            }
+        default:
+            selectedTab = .home
+        }
+    }
+
+    func publishWidgetSnapshot() {
+        let items = activeItems
+        let health = healthSummary
+        let pinned = quickAccessItems.prefix(4).map { item in
+            WidgetPinnedItem(
+                id: item.id,
+                title: item.title.isEmpty ? "Untitled" : item.title,
+                subtitle: item.computedSubtitle,
+                kind: item.payload.kind,
+                hasTotp: item.primaryTotpUri != nil
+            )
+        }
+        let snap = AxionWidgetSnapshot(
+            deviceName: UIDevice.current.name,
+            peerName: pairing?.deviceName,
+            inSync: pairing != nil,
+            protection: "Face ID",
+            totalItems: items.count,
+            loginCount: count(for: .login),
+            sshKeyCount: count(for: .sshKey),
+            cardCount: count(for: .card),
+            apiKeyCount: count(for: .apiKey),
+            identityCount: count(for: .identity),
+            cryptoCount: count(for: .cryptoRecovery),
+            bankCount: count(for: .bankAccount),
+            noteCount: count(for: .secureNote),
+            totpCount: totpItems.count,
+            autoFillCount: autoFillIndexedCount > 0 ? autoFillIndexedCount : count(for: .login),
+            weakCount: health.weak,
+            reusedCount: health.reused,
+            healthScore: health.weak == 0 ? 96 : max(10, 100 - health.weak * 2),
+            pinnedItems: pinned
+        )
+        AxionWidgetStore.save(snap)
     }
 
     func pair(uri: String) async {
@@ -215,6 +287,7 @@ final class IOSVaultModel {
                 lastSyncMessage = "Synced · \(incoming.activeItems.count) items"
             }
             await refreshAutoFillStore()
+            publishWidgetSnapshot()
             if !silent { toast(lastSyncMessage ?? "Vault synced") }
         } catch {
             lastSyncMessage = error.localizedDescription
@@ -242,6 +315,7 @@ final class IOSVaultModel {
                 try AxionSharedStore.saveEncryptedEnvelope(blob)
             }
             await refreshAutoFillStore()
+            publishWidgetSnapshot()
             toast("Imported encrypted vault (\(vault?.activeItems.count ?? 0) items)")
         } catch {
             toast(error.localizedDescription, isError: true)

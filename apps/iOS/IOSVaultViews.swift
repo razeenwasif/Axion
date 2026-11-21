@@ -72,6 +72,18 @@ struct IOSVaultListView: View {
             .navigationDestination(for: VaultItem.self) { item in
                 IOSDetailView(item: item)
             }
+            .sheet(item: Bindable(model).deepLinkedItem) { item in
+                NavigationStack {
+                    IOSDetailView(item: item)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { model.deepLinkedItem = nil }
+                                    .foregroundStyle(A.accent)
+                            }
+                        }
+                }
+                .preferredColorScheme(.dark)
+            }
         }
     }
 

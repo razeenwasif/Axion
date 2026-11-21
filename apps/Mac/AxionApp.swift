@@ -21,6 +21,9 @@ struct AxionMacApp: App {
                 .frame(minWidth: 1060, minHeight: 680)
                 .preferredColorScheme(.dark)
                 .tint(A.accent)
+                .onOpenURL { url in
+                    model.handleDeepLink(url)
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)

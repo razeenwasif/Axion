@@ -40,9 +40,9 @@ home = pathlib.Path("$AXION_HOME")
 stage = pathlib.Path("$STAGE")
 
 # Obtain key material safely:
-# - In master-password mode (`keywrap.json` present), NEVER mint or touch `key.bin`;
-#   deploy the Argon2id-wrapped `keywrap.json` directly so zero plaintext keys exist on disk.
-# - Otherwise, prefer macOS Keychain first, then `key.bin`, minting a fresh key only if `vault.bin` doesn't exist.
+# - In master-password mode (keywrap.json present), NEVER mint or touch key.bin;
+#   deploy the Argon2id-wrapped keywrap.json directly so zero plaintext keys exist on disk.
+# - Otherwise, prefer macOS Keychain first, then key.bin, minting a fresh key only if vault.bin does not exist.
 password_mode = (home / "keywrap.json").exists()
 if password_mode:
     shutil.copy2(home / "keywrap.json", stage / "keywrap.json")

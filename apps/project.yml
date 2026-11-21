@@ -15,7 +15,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.3.0"
-    CURRENT_PROJECT_VERSION: "3"
+    CURRENT_PROJECT_VERSION: "4"
     GENERATE_INFOPLIST_FILE: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -27,11 +27,17 @@ targets:
     sources: [Mac]
     dependencies:
       - package: AxionKit
+      - target: AxionWidgetMac
+        embed: true
     info:
       path: Mac/Info.plist
       properties:
         NSLocalNetworkUsageDescription: Axion syncs your encrypted vault directly with your other Macs on the local network or Tailscale.
         CFBundleDisplayName: Axion
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.axion.url
+            CFBundleURLSchemes:
+              - axion
     settings:
       base:
         PRODUCT_NAME: Axion
@@ -43,8 +49,30 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Axion
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
-        CODE_SIGN_STYLE: Manual
-        CODE_SIGN_IDENTITY: "Apple Development"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: C63K728GC6
+
+  AxionWidgetMac:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Widget/AxionWidget.swift
+    dependencies:
+      - package: AxionKit
+    info:
+      path: Widget/Info-macOS.plist
+      properties:
+        CFBundleDisplayName: Axion Widget
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_NAME: AxionWidgetMac
+        PRODUCT_BUNDLE_IDENTIFIER: dev.axion.mac.widget
+        CODE_SIGN_ENTITLEMENTS: Widget/AxionWidgetMac.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: YES
+        CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: C63K728GC6
 
   AxionIOS:
@@ -55,6 +83,8 @@ targets:
       - package: AxionKit
       - target: AxionAutoFill
         embed: true
+      - target: AxionWidgetIOS
+        embed: true
     info:
       path: iOS/Info.plist
       properties:
@@ -63,8 +93,12 @@ targets:
         NSCameraUsageDescription: Axion uses the camera to scan the pairing QR code from your Mac.
         NSLocalNetworkUsageDescription: Axion syncs your encrypted vault directly with your Macs over Tailscale.
         UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.axion.url
+            CFBundleURLSchemes:
+              - axion
         NSAppTransportSecurity:
-          # Note: Do NOT combine with NSAllowsLocalNetworking (iOS ignores NSAllowsArbitraryLoads when both are set,
+          # Do NOT combine with NSAllowsLocalNetworking (iOS ignores NSAllowsArbitraryLoads when both are set,
           # and Tailscale 100.64.0.0/10 CGNAT IPs are not classified as local networking by ATS).
           # AxionPeerSync enforces Tailscale CGNAT / loopback in code; all payloads are WireGuard + AXIONSY2 E2E encrypted.
           NSAllowsArbitraryLoads: true
@@ -104,10 +138,34 @@ targets:
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: C63K728GC6
 
+  AxionWidgetIOS:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget/AxionWidget.swift
+    dependencies:
+      - package: AxionKit
+    info:
+      path: Widget/Info-iOS.plist
+      properties:
+        CFBundleDisplayName: Axion Widget
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_NAME: AxionWidgetIOS
+        PRODUCT_BUNDLE_IDENTIFIER: dev.axion.ios.widget
+        CODE_SIGN_ENTITLEMENTS: Widget/AxionWidgetIOS.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: C63K728GC6
+
 schemes:
   AxionMac:
     build:
-      targets: { AxionMac: all }
+      targets:
+        AxionMac: all
+        AxionWidgetMac: all
     run:
       config: Release
   AxionIOS:
@@ -115,5 +173,6 @@ schemes:
       targets:
         AxionIOS: all
         AxionAutoFill: all
+        AxionWidgetIOS: all
     run:
       config: Debug

@@ -55,6 +55,9 @@ struct AxionIOSApp: App {
             }
             .environment(model)
             .preferredColorScheme(.dark)
+            .onOpenURL { url in
+                model.handleDeepLink(url)
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background {
                     model.lockNow()

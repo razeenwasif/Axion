@@ -44,17 +44,17 @@ mv -f "$AXION_HOME/bin/.axion.new" "$AXION_HOME/bin/axion"
 mv -f "$AXION_HOME/bin/.axion-touchid.new" "$AXION_HOME/bin/axion-touchid"
 ln -sf "$AXION_HOME/bin/axion" "$HOME/.cargo/bin/axion"
 
-say "Building native macOS Axion.app"
+say "Building native macOS Axion.app (with embedded WidgetKit extension)"
 (
   cd "$ROOT/apps"
   xcodegen generate >/dev/null
   xcodebuild -project Axion.xcodeproj -scheme AxionMac -configuration Release \
     -derivedDataPath DerivedData ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-    CODE_SIGN_IDENTITY="$IDENTITY" build >/dev/null
+    -allowProvisioningUpdates build >/dev/null
 )
 
 APP_BUILT="$ROOT/apps/DerivedData/Build/Products/Release/Axion.app"
-codesign --force --deep --sign "$IDENTITY" --timestamp=none "$APP_BUILT"
+codesign -v --deep --strict "$APP_BUILT"
 rm -rf /Applications/Axion.app.new
 cp -R "$APP_BUILT" /Applications/Axion.app.new
 rm -rf /Applications/Axion.app

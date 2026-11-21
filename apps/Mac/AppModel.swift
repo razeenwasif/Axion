@@ -363,6 +363,7 @@ final class AppModel {
                 if destination == .syncAndFlux || destination == .home {
                     await loadSecurity()
                 }
+                publishWidgetSnapshot()
             } else {
                 items = []
                 selectedItem = nil
@@ -403,6 +404,74 @@ final class AppModel {
         securityPosture = try? await secReq
         auditReport = try? await auditReq
         sshAgentInfo = try? await sshReq
+        publishWidgetSnapshot()
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "axion" else { return }
+        NSApp?.activate(ignoringOtherApps: true)
+        let host = (url.host ?? "").lowercased()
+        let pathParts = url.pathComponents.filter { $0 != "/" }
+        switch host {
+        case "home":
+            destination = .home
+        case "search":
+            paletteOpen = true
+        case "generator":
+            destination = .generator
+        case "sync":
+            destination = .syncAndFlux
+            Task { await triggerSync() }
+        case "category":
+            if let raw = pathParts.first, let kind = ItemKind(rawValue: raw) {
+                destination = .category(kind)
+            } else {
+                destination = .all
+            }
+        case "item":
+            if let itemId = pathParts.first {
+                Task { await jumpToItem(id: itemId) }
+            }
+        default:
+            destination = .home
+        }
+    }
+
+    func publishWidgetSnapshot() {
+        let active = activeItems
+        let pinnedSrc = active.filter { $0.pinned || $0.favorite }
+        let topList = (pinnedSrc.isEmpty ? active.sorted { max($0.lastUsedMs, $0.updatedMs) > max($1.lastUsedMs, $1.updatedMs) } : pinnedSrc).prefix(4)
+        let pinned = topList.map {
+            WidgetPinnedItem(
+                id: $0.id,
+                title: $0.title.isEmpty ? "Untitled" : $0.title,
+                subtitle: $0.subtitle,
+                kind: $0.kind,
+                hasTotp: $0.hasTotp
+            )
+        }
+        let snap = AxionWidgetSnapshot(
+            deviceName: status?.deviceName ?? "Mac",
+            peerName: syncStatus?.peerName,
+            inSync: syncStatus?.inSync == true || syncStatus?.peerOnline == true,
+            protection: status?.protection == "password" ? "Argon2id" : "Keychain",
+            totalItems: active.count,
+            loginCount: count(for: .login),
+            sshKeyCount: count(for: .sshKey),
+            cardCount: count(for: .card),
+            apiKeyCount: count(for: .apiKey),
+            identityCount: count(for: .identity),
+            cryptoCount: count(for: .cryptoRecovery),
+            bankCount: count(for: .bankAccount),
+            noteCount: count(for: .secureNote),
+            totpCount: active.filter(\.hasTotp).count,
+            autoFillCount: count(for: .login),
+            weakCount: healthReport?.weakCount ?? 0,
+            reusedCount: healthReport?.reusedCount ?? 0,
+            healthScore: Int(healthReport?.score ?? 100),
+            pinnedItems: pinned
+        )
+        AxionWidgetStore.save(snap)
     }
 
     func loadSecurity() async {
