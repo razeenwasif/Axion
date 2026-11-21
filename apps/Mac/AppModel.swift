@@ -4,6 +4,7 @@ import Foundation
 import SwiftUI
 
 enum NavDestination: Hashable {
+    case home
     case all
     case favorites
     case recent
@@ -48,11 +49,16 @@ final class AppModel {
     var selectedItem: VaultItem?
     var selectedTotp: TotpCode?
 
-    var destination: NavDestination = .all {
+    var destination: NavDestination = .home {
         didSet { recomputeFiltered() }
     }
     var searchQuery: String = "" {
-        didSet { recomputeFiltered() }
+        didSet {
+            if !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty && destination == .home {
+                destination = .all
+            }
+            recomputeFiltered()
+        }
     }
     var sortOrder: SortOrder = .name {
         didSet { recomputeFiltered() }
@@ -159,7 +165,7 @@ final class AppModel {
             list = activeItems.filter { $0.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
         case .trash:
             list = trashedItems
-        case .health, .generator, .syncAndFlux:
+        case .home, .health, .generator, .syncAndFlux:
             list = activeItems
         }
 
@@ -351,10 +357,10 @@ final class AppModel {
                     selectedID = first.id
                     await loadSelected(id: first.id)
                 }
-                if destination == .health {
+                if destination == .health || destination == .home {
                     healthReport = try? await client.healthAudit()
                 }
-                if destination == .syncAndFlux {
+                if destination == .syncAndFlux || destination == .home {
                     await loadSecurity()
                 }
             } else {
@@ -385,6 +391,18 @@ final class AppModel {
                 }
             }
         }
+    }
+
+    func loadHomeData() async {
+        guard !isLocked else { return }
+        async let hReq = client.healthAudit()
+        async let secReq = client.securityInfo()
+        async let auditReq = client.auditLog(limit: 10)
+        async let sshReq = client.sshAgentStatus()
+        healthReport = try? await hReq
+        securityPosture = try? await secReq
+        auditReport = try? await auditReq
+        sshAgentInfo = try? await sshReq
     }
 
     func loadSecurity() async {

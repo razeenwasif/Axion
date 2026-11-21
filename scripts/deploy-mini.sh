@@ -34,32 +34,42 @@ chmod 700 "$STAGE"
 trap 'rm -rf "$STAGE"' EXIT
 
 python3 - <<PY
-import json, os, secrets, pathlib, subprocess, uuid
+import json, os, secrets, pathlib, shutil, subprocess, uuid
 
 home = pathlib.Path("$AXION_HOME")
 stage = pathlib.Path("$STAGE")
 
-# Obtain existing 32-byte vault data key from Keychain first, then key.bin, else fresh.
-raw_key = None
-res = subprocess.run(
-    ["security", "find-generic-password", "-s", "dev.axion.vault", "-a", "vault-data-key-v1", "-w"],
-    capture_output=True, text=True
-)
-if res.returncode == 0 and len(res.stdout.strip()) == 64:
-    raw_key = bytes.fromhex(res.stdout.strip())
-elif (home / "key.bin").exists():
-    b = (home / "key.bin").read_bytes()
-    raw_key = b if len(b) == 32 else bytes.fromhex(b.decode().strip())
+# Obtain key material safely:
+# - In master-password mode (`keywrap.json` present), NEVER mint or touch `key.bin`;
+#   deploy the Argon2id-wrapped `keywrap.json` directly so zero plaintext keys exist on disk.
+# - Otherwise, prefer macOS Keychain first, then `key.bin`, minting a fresh key only if `vault.bin` doesn't exist.
+password_mode = (home / "keywrap.json").exists()
+if password_mode:
+    shutil.copy2(home / "keywrap.json", stage / "keywrap.json")
+    os.chmod(stage / "keywrap.json", 0o600)
 else:
-    raw_key = secrets.token_bytes(32)
-    fd = os.open(home / "key.bin", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    raw_key = None
+    res = subprocess.run(
+        ["security", "find-generic-password", "-s", "dev.axion.vault", "-a", "vault-data-key-v1", "-w"],
+        capture_output=True, text=True
+    )
+    if res.returncode == 0 and len(res.stdout.strip()) == 64:
+        raw_key = bytes.fromhex(res.stdout.strip())
+    elif (home / "key.bin").exists():
+        b = (home / "key.bin").read_bytes()
+        raw_key = b if len(b) == 32 else bytes.fromhex(b.decode().strip())
+    elif not (home / "vault.bin").exists():
+        raw_key = secrets.token_bytes(32)
+        fd = os.open(home / "key.bin", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw_key)
+    else:
+        raise SystemExit("ERROR: vault.bin exists but neither keywrap.json, Keychain key, nor key.bin was found!")
+
+    # Write transient 0600 staged key solely for scp to Mac mini (removed by EXIT trap).
+    fd = os.open(stage / "key.bin", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(raw_key)
-
-# Write transient 0600 staged key solely for scp to Mac mini (removed by EXIT trap).
-fd = os.open(stage / "key.bin", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-with os.fdopen(fd, "wb") as f:
-    f.write(raw_key)
 
 meta_path = home / "meta.json"
 meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
@@ -111,7 +121,11 @@ ssh "${SSH_OPTS[@]}" "$HOST" 'mkdir -p ~/.axion/bin ~/.cargo/bin ~/Library/Launc
 scp -q "${SSH_OPTS[@]}" "$AXION_HOME/bin/axiond" "$HOST:.axion/bin/.axiond.new"
 scp -q "${SSH_OPTS[@]}" "$AXION_HOME/bin/axion" "$HOST:.axion/bin/.axion.new"
 scp -q "${SSH_OPTS[@]}" "$AXION_HOME/bin/axion-touchid" "$HOST:.axion/bin/.axion-touchid.new"
-scp -q "${SSH_OPTS[@]}" "$STAGE/key.bin" "$HOST:.axion/.key.bin.new"
+if [ -f "$STAGE/keywrap.json" ]; then
+  scp -q "${SSH_OPTS[@]}" "$STAGE/keywrap.json" "$HOST:.axion/.keywrap.json.new"
+elif [ -f "$STAGE/key.bin" ]; then
+  scp -q "${SSH_OPTS[@]}" "$STAGE/key.bin" "$HOST:.axion/.key.bin.new"
+fi
 scp -q "${SSH_OPTS[@]}" "$STAGE/meta.json" "$HOST:.axion/.meta.json.new"
 scp -q "${SSH_OPTS[@]}" "$STAGE/sync.json" "$HOST:.axion/.sync.json.new"
 
@@ -138,11 +152,18 @@ rsync -az --delete \
 say "Activating Tailscale-bound hardened axiond LaunchAgent on $HOST ($MINI_IP:4747)"
 ssh "${SSH_OPTS[@]}" "$HOST" "
   set -eu
-  chmod 600 ~/.axion/.key.bin.new ~/.axion/.meta.json.new ~/.axion/.sync.json.new
+  chmod 600 ~/.axion/.meta.json.new ~/.axion/.sync.json.new
   mv -f ~/.axion/bin/.axiond.new ~/.axion/bin/axiond
   mv -f ~/.axion/bin/.axion.new ~/.axion/bin/axion
   mv -f ~/.axion/bin/.axion-touchid.new ~/.axion/bin/axion-touchid
-  mv -f ~/.axion/.key.bin.new ~/.axion/key.bin
+  if [ -f ~/.axion/.keywrap.json.new ]; then
+    chmod 600 ~/.axion/.keywrap.json.new
+    mv -f ~/.axion/.keywrap.json.new ~/.axion/keywrap.json
+    rm -f ~/.axion/key.bin
+  elif [ -f ~/.axion/.key.bin.new ]; then
+    chmod 600 ~/.axion/.key.bin.new
+    mv -f ~/.axion/.key.bin.new ~/.axion/key.bin
+  fi
   mv -f ~/.axion/.meta.json.new ~/.axion/meta.json
   mv -f ~/.axion/.sync.json.new ~/.axion/sync.json
   ln -sf \"\$HOME/.axion/bin/axion\" \"\$HOME/.cargo/bin/axion\"

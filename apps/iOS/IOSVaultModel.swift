@@ -4,9 +4,17 @@ import Foundation
 import SwiftUI
 import UIKit
 
+enum IOSTab: Hashable {
+    case home
+    case vault
+    case generator
+    case sync
+}
+
 @MainActor
 @Observable
 final class IOSVaultModel {
+    var selectedTab: IOSTab = .home
     var pairing: PairingBundle?
     var vault: VaultDocument?
     var isLocked = true
@@ -26,6 +34,77 @@ final class IOSVaultModel {
         pairing = AxionSharedStore.loadPairing()
         if pairing == nil {
             isLocked = false
+        }
+    }
+
+    func openCategory(_ kind: ItemKind?) {
+        favoritesOnly = false
+        selectedCategory = kind
+        selectedTab = .vault
+    }
+
+    func openFavorites() {
+        selectedCategory = nil
+        favoritesOnly = true
+        selectedTab = .vault
+    }
+
+    func count(for kind: ItemKind) -> Int {
+        activeItems.filter { $0.payload.kind == kind }.count
+    }
+
+    var totpItems: [VaultItem] {
+        activeItems.filter { $0.primaryTotpUri != nil }
+    }
+
+    var quickAccessItems: [VaultItem] {
+        let pinnedOrFav = activeItems.filter { $0.pinned || $0.favorite }
+        if !pinnedOrFav.isEmpty { return Array(pinnedOrFav.prefix(4)) }
+        return Array(
+            activeItems
+                .sorted { max($0.lastUsedMs, $0.updatedMs) > max($1.lastUsedMs, $1.updatedMs) }
+                .prefix(4)
+        )
+    }
+
+    var recentItems: [VaultItem] {
+        Array(
+            activeItems
+                .sorted { max($0.lastUsedMs, $0.updatedMs) > max($1.lastUsedMs, $1.updatedMs) }
+                .prefix(4)
+        )
+    }
+
+    var healthSummary: (weak: Int, reused: Int) {
+        var pwCounts: [String: Int] = [:]
+        var weak = 0
+        for item in activeItems {
+            guard case .login(let l) = item.payload, !l.password.isEmpty else { continue }
+            pwCounts[l.password, default: 0] += 1
+            if l.password.count < 10 { weak += 1 }
+        }
+        let reused = pwCounts.values.filter { $0 > 1 }.reduce(0, +)
+        return (weak, reused)
+    }
+
+    func quickCopyPrimarySecret(for item: VaultItem) {
+        switch item.payload {
+        case .login(let l):
+            if !l.password.isEmpty { copySecret(l.password, label: "\(item.title) password", sensitive: true) }
+        case .card(let c):
+            if !c.number.isEmpty { copySecret(c.number, label: "card number", sensitive: true) }
+        case .identity(let i):
+            if !i.documentNumber.isEmpty { copySecret(i.documentNumber, label: "document number", sensitive: true) }
+        case .apiKey(let a):
+            if !a.secret.isEmpty { copySecret(a.secret, label: "API key", sensitive: true) }
+        case .sshKey(let s):
+            if !s.publicKey.isEmpty { copySecret(s.publicKey, label: "SSH public key", sensitive: false) }
+        case .cryptoRecovery(let c):
+            if !c.seedPhrase.isEmpty { copySecret(c.seedPhrase, label: "recovery phrase", sensitive: true) }
+        case .bankAccount(let b):
+            if !b.accountNumber.isEmpty { copySecret(b.accountNumber, label: "account number", sensitive: true) }
+        case .secureNote(let n):
+            if !n.body.isEmpty { copySecret(n.body, label: "note", sensitive: true) }
         }
     }
 

@@ -26,6 +26,9 @@ struct RootView: View {
                         .island()
                     } else {
                         switch model.destination {
+                        case .home:
+                            HomeView()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         case .health:
                             HealthView()
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -117,15 +120,21 @@ struct HeaderBar: View {
             // Leave breathing room for macOS traffic lights
             Color.clear.frame(width: 68, height: 1)
 
-            HStack(spacing: 7) {
-                AxionEmblem(size: 20)
-                Text("Axion")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(A.text)
+            Button {
+                model.destination = .home
+            } label: {
+                HStack(spacing: 7) {
+                    AxionEmblem(size: 20)
+                    Text("Axion")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(A.text)
+                }
+                .padding(.horizontal, 11)
+                .frame(height: 30)
+                .background(A.island, in: Capsule())
             }
-            .padding(.horizontal, 11)
-            .frame(height: 30)
-            .background(A.island, in: Capsule())
+            .buttonStyle(.plain)
+            .help("Go to Home (⌘1)")
 
             // Unified Search + Command Palette Pill
             HStack(spacing: 8) {
@@ -276,6 +285,10 @@ struct Sidebar: View {
                     .padding(.top, 4)
                     .padding(.bottom, 6)
 
+                NavRow(title: "Home", icon: "house.fill", tint: A.accent, count: nil, selected: model.destination == .home) {
+                    model.destination = .home
+                    Task { await model.loadHomeData() }
+                }
                 NavRow(title: "All Items", icon: "square.grid.2x2.fill", tint: A.accent, count: model.activeItems.count, selected: model.destination == .all) {
                     model.destination = .all
                 }

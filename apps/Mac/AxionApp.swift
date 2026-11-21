@@ -41,6 +41,10 @@ struct AxionMacApp: App {
                 Toggle("Show in Menu Bar", isOn: $showMenuBarIcon)
             }
             CommandMenu("Vault") {
+                Button("Home") { model.destination = .home }
+                    .keyboardShortcut("1")
+                Button("All Items") { model.destination = .all }
+                    .keyboardShortcut("2")
                 Button("Quick Jump…") { model.paletteOpen.toggle() }
                     .keyboardShortcut("k")
                 Button("Sync Now") { Task { await model.triggerSync() } }

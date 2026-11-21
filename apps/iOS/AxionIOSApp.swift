@@ -14,15 +14,22 @@ struct AxionIOSApp: App {
                 if model.isLocked && model.pairing != nil {
                     IOSLockView()
                 } else {
-                    TabView {
+                    TabView(selection: Bindable(model).selectedTab) {
+                        IOSHomeView()
+                            .tabItem { Label("Home", systemImage: "house.fill") }
+                            .tag(IOSTab.home)
+
                         IOSVaultListView()
                             .tabItem { Label("Vault", systemImage: "hexagon.fill") }
+                            .tag(IOSTab.vault)
 
                         IOSGeneratorView()
-                            .tabItem { Label("Generator", systemImage: "wand.and.stars") }
+                            .tabItem { Label("Gen", systemImage: "wand.and.stars") }
+                            .tag(IOSTab.generator)
 
                         IOSSyncPairView()
-                            .tabItem { Label("Sync & AutoFill", systemImage: "arrow.triangle.2.circlepath") }
+                            .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+                            .tag(IOSTab.sync)
                     }
                     .tint(A.accent)
                 }
