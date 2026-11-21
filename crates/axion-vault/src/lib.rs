@@ -19,20 +19,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use aes_gcm::aead::generic_array::GenericArray;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::Aes256Gcm;
+use base64::Engine;
 use hkdf::Hkdf;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 pub const VAULT_SCHEMA_VERSION: u32 = 2;
 pub const VAULT_DB_MAGIC: &[u8; 8] = b"AXIONDB2";
 pub const EXPORT_MAGIC: &[u8; 8] = b"AXIONVT1";
 pub const FLUX_EXPORT_MAGIC: &[u8; 8] = b"FLUXVLT1";
+pub const MAX_ATTACHMENT_BYTES: usize = 16 * 1024 * 1024;
 
 const DOMAIN_VAULT_STORAGE: &[u8] = b"axion-v2-vault-storage";
 const DOMAIN_SYNC_ENVELOPE: &[u8] = b"axion-v2-sync-envelope";
 const DOMAIN_AUDIT_CHAIN: &[u8] = b"axion-v2-audit-chain";
+const DOMAIN_ATTACHMENT_BLOB: &[u8] = b"axion-v2-attachment-blob";
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
@@ -268,6 +271,39 @@ impl ItemPayload {
     }
 }
 
+/// Metadata for an encrypted document attachment stored inside `AXIONDB2`.
+/// The binary payload stays encrypted in `Vault::attachment_blobs` with its own
+/// HKDF domain-separated subkey and per-attachment AAD.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct AttachmentMeta {
+    pub id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub created_ms: u64,
+}
+
+/// Encrypted binary attachment blob held inside `Vault::attachment_blobs`.
+/// Remains encrypted even while the vault is open in RAM; decrypted on-demand
+/// into a `Zeroizing<Vec<u8>>` only when previewed or exported.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct EncryptedAttachment {
+    pub item_id: String,
+    pub sha256: String,
+    pub ciphertext_b64: String,
+}
+
+impl std::fmt::Debug for EncryptedAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EncryptedAttachment")
+            .field("item_id", &self.item_id)
+            .field("sha256", &self.sha256)
+            .field("ciphertext_len", &self.ciphertext_b64.len())
+            .finish()
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct VaultItem {
     pub id: String,
@@ -283,6 +319,8 @@ pub struct VaultItem {
     pub pinned: bool,
     #[serde(default)]
     pub custom_fields: Vec<CustomField>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentMeta>,
     #[serde(default)]
     pub created_ms: u64,
     #[serde(default)]
@@ -629,6 +667,10 @@ pub struct Vault {
     /// Permanent deletion tombstones (`item_id -> deleted_ms`) so deletes propagate across Macs.
     #[serde(default)]
     pub tombstones: HashMap<String, u64>,
+    /// Encrypted binary attachment blobs (`attachment_id -> EncryptedAttachment`),
+    /// sealed with HKDF `axion-v2-attachment-blob` + per-attachment AAD and synced E2E.
+    #[serde(default)]
+    pub attachment_blobs: HashMap<String, EncryptedAttachment>,
 }
 
 impl Drop for Vault {
@@ -639,6 +681,10 @@ impl Drop for Vault {
         }
         self.items.clear();
         self.tombstones.clear();
+        for (_, blob) in &mut self.attachment_blobs {
+            blob.zeroize();
+        }
+        self.attachment_blobs.clear();
     }
 }
 
@@ -663,6 +709,7 @@ impl Default for Vault {
             vault_id: new_vault_id(),
             items: Vec::new(),
             tombstones: HashMap::new(),
+            attachment_blobs: HashMap::new(),
         }
     }
 }
@@ -688,6 +735,14 @@ pub fn audit_chain_key(master_key: &[u8; 32]) -> Zeroizing<[u8; 32]> {
     derive_subkey(master_key, DOMAIN_AUDIT_CHAIN)
 }
 
+pub fn attachment_blob_key(master_key: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    derive_subkey(master_key, DOMAIN_ATTACHMENT_BLOB)
+}
+
+fn attachment_aad(vault_id: &str, item_id: &str, att_id: &str, sha256: &str) -> String {
+    format!("{vault_id}:{item_id}:{att_id}:{sha256}")
+}
+
 impl Vault {
     pub fn new() -> Self {
         Self::default()
@@ -699,6 +754,7 @@ impl Vault {
             vault_id,
             items: Vec::new(),
             tombstones: HashMap::new(),
+            attachment_blobs: HashMap::new(),
         }
     }
 
@@ -806,6 +862,7 @@ impl Vault {
         self.items.retain(|e| e.id != id);
         if self.items.len() != before {
             self.tombstones.insert(id.to_string(), unix_ms());
+            self.gc_attachment_blobs();
             true
         } else {
             false
@@ -825,7 +882,139 @@ impl Vault {
             self.tombstones.insert(id, now);
         }
         self.items.retain(|i| !i.is_trashed());
+        self.gc_attachment_blobs();
         count
+    }
+
+    /// Encrypt and attach a binary document (up to `MAX_ATTACHMENT_BYTES`) to a vault item.
+    /// The blob is sealed with an HKDF-derived `axion-v2-attachment-blob` subkey and AAD
+    /// binding `(vault_id, item_id, attachment_id, sha256)`.
+    pub fn add_attachment(
+        &mut self,
+        master_key: &[u8; 32],
+        item_id: &str,
+        filename: String,
+        mime_type: String,
+        raw_bytes: &[u8],
+    ) -> Result<AttachmentMeta, VaultError> {
+        if raw_bytes.is_empty() {
+            return Err(VaultError::Import("attachment is empty".into()));
+        }
+        if raw_bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(VaultError::Import(format!(
+                "attachment exceeds {} MiB limit",
+                MAX_ATTACHMENT_BYTES / (1024 * 1024)
+            )));
+        }
+        let clean_name = std::path::Path::new(filename.trim())
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("attachment.bin")
+            .to_string();
+        let clean_mime = if mime_type.trim().is_empty() {
+            "application/octet-stream".to_string()
+        } else {
+            mime_type.trim().to_string()
+        };
+
+        let sha256 = encode_hex(&Sha256::digest(raw_bytes));
+        let att_id = uuid::Uuid::new_v4().to_string();
+        let now = unix_ms();
+        let aad = attachment_aad(&self.vault_id, item_id, &att_id, &sha256);
+        let subkey = attachment_blob_key(master_key);
+        let sealed = seal_with_aad(&subkey, raw_bytes, aad.as_bytes())?;
+        let ciphertext_b64 = base64::engine::general_purpose::STANDARD.encode(&sealed);
+
+        let item = self
+            .items
+            .iter_mut()
+            .find(|i| i.id == item_id)
+            .ok_or_else(|| VaultError::Import("target item not found".into()))?;
+
+        let meta = AttachmentMeta {
+            id: att_id.clone(),
+            filename: clean_name,
+            mime_type: clean_mime,
+            size_bytes: raw_bytes.len() as u64,
+            sha256: sha256.clone(),
+            created_ms: now,
+        };
+        item.attachments.push(meta.clone());
+        item.updated_ms = now;
+
+        self.attachment_blobs.insert(
+            att_id,
+            EncryptedAttachment {
+                item_id: item_id.to_string(),
+                sha256,
+                ciphertext_b64,
+            },
+        );
+        Ok(meta)
+    }
+
+    /// Decrypt and verify an attachment into a zeroizing byte buffer.
+    pub fn open_attachment(
+        &self,
+        master_key: &[u8; 32],
+        item_id: &str,
+        attachment_id: &str,
+    ) -> Result<(AttachmentMeta, Zeroizing<Vec<u8>>), VaultError> {
+        let item = self
+            .items
+            .iter()
+            .find(|i| i.id == item_id)
+            .ok_or_else(|| VaultError::Import("item not found".into()))?;
+        let meta = item
+            .attachments
+            .iter()
+            .find(|a| a.id == attachment_id)
+            .cloned()
+            .ok_or_else(|| VaultError::Import("attachment not found on item".into()))?;
+        let enc = self
+            .attachment_blobs
+            .get(attachment_id)
+            .ok_or_else(|| VaultError::Import("attachment blob missing".into()))?;
+        if enc.item_id != item_id || enc.sha256 != meta.sha256 {
+            return Err(VaultError::Crypto);
+        }
+        let raw_ct = base64::engine::general_purpose::STANDARD
+            .decode(&enc.ciphertext_b64)
+            .map_err(|_| VaultError::Crypto)?;
+        let aad = attachment_aad(&self.vault_id, item_id, attachment_id, &meta.sha256);
+        let subkey = attachment_blob_key(master_key);
+        let pt = Zeroizing::new(open_with_aad(&subkey, &raw_ct, aad.as_bytes())?);
+        let actual_sha = encode_hex(&Sha256::digest(&pt));
+        if actual_sha != meta.sha256 {
+            return Err(VaultError::Crypto);
+        }
+        Ok((meta, pt))
+    }
+
+    /// Remove an attachment from an item and garbage-collect its encrypted blob.
+    pub fn remove_attachment(&mut self, item_id: &str, attachment_id: &str) -> bool {
+        let Some(item) = self.items.iter_mut().find(|i| i.id == item_id) else {
+            return false;
+        };
+        let before = item.attachments.len();
+        item.attachments.retain(|a| a.id != attachment_id);
+        if item.attachments.len() != before {
+            item.updated_ms = unix_ms();
+            self.gc_attachment_blobs();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Drop any encrypted attachment blobs no longer referenced by any item.
+    pub fn gc_attachment_blobs(&mut self) {
+        let live: std::collections::HashSet<String> = self
+            .items
+            .iter()
+            .flat_map(|i| i.attachments.iter().map(|a| a.id.clone()))
+            .collect();
+        self.attachment_blobs.retain(|id, _| live.contains(id));
     }
 
     pub fn active_items(&self) -> impl Iterator<Item = &VaultItem> {
@@ -1042,6 +1231,7 @@ mod tests {
             favorite: true,
             pinned: false,
             custom_fields: vec![],
+            attachments: vec![],
             created_ms: 100,
             updated_ms: 100,
             last_used_ms: 0,
@@ -1091,6 +1281,7 @@ mod tests {
             favorite: false,
             pinned: false,
             custom_fields: vec![],
+            attachments: vec![],
             created_ms: 1,
             updated_ms: 1,
             last_used_ms: 0,
@@ -1106,5 +1297,52 @@ mod tests {
         let raw_json = serde_json::to_vec(&v).unwrap();
         let v1_blob = seal(&mk, &raw_json).unwrap();
         assert_eq!(Vault::decrypt(&mk, &v1_blob).unwrap().items.len(), 1);
+    }
+
+    #[test]
+    fn attachments_encrypt_verify_and_gc() {
+        let mk = new_key();
+        let mut v = Vault::with_id("vault-att".into());
+        v.upsert(VaultItem {
+            id: "doc-1".into(),
+            title: "Passport".into(),
+            payload: ItemPayload::Identity(IdentityData::default()),
+            notes: String::new(),
+            tags: vec![],
+            favorite: false,
+            pinned: false,
+            custom_fields: vec![],
+            attachments: vec![],
+            created_ms: 10,
+            updated_ms: 10,
+            last_used_ms: 0,
+            trashed_ms: None,
+        });
+
+        let payload = b"PDF-1.7-secret-recovery-kit-contents";
+        let meta = v
+            .add_attachment(&mk, "doc-1", "/tmp/recovery.pdf".into(), "application/pdf".into(), payload)
+            .unwrap();
+        assert_eq!(meta.filename, "recovery.pdf");
+        assert_eq!(meta.size_bytes, payload.len() as u64);
+
+        // Round-trip through AXIONDB2 storage
+        let db = v.encrypt(&mk).unwrap();
+        let mut reopened = Vault::decrypt(&mk, &db).unwrap();
+        let (opened_meta, opened_bytes) = reopened.open_attachment(&mk, "doc-1", &meta.id).unwrap();
+        assert_eq!(opened_meta.filename, "recovery.pdf");
+        assert_eq!(opened_bytes.as_slice(), payload);
+
+        // Tampering with item_id binding fails AAD check
+        reopened
+            .attachment_blobs
+            .get_mut(&meta.id)
+            .unwrap()
+            .item_id = "other-item".into();
+        assert!(reopened.open_attachment(&mk, "doc-1", &meta.id).is_err());
+
+        // Removing attachment garbage-collects blob
+        assert!(reopened.remove_attachment("doc-1", &meta.id));
+        assert!(reopened.attachment_blobs.is_empty());
     }
 }

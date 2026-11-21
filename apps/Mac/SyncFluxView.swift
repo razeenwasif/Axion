@@ -1,4 +1,5 @@
 import AxionKit
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -14,6 +15,10 @@ struct SyncFluxView: View {
     @State private var mpwConfirm = ""
     @State private var autolockMinutes: UInt64 = 15
     @State private var clipboardClear: UInt64 = 30
+    @State private var sshGraceSeconds: UInt64 = 0
+
+    // iOS Pairing QR state (ephemeral, cleared on disappear)
+    @State private var pairingURI: String?
 
     // Import / Export
     @State private var importPath = ""
@@ -40,13 +45,19 @@ struct SyncFluxView: View {
                 // ── 2. Flux Browser Password Manager Bridge ──
                 fluxBridgeCard
 
-                // ── 3. Master Password, Screen Shield & Keychain ──
+                // ── 3. Built-in SSH Agent (SSH_AUTH_SOCK + Touch ID) ──
+                sshAgentCard
+
+                // ── 4. Pair iPhone / iPad (iOS Companion + AutoFill) ──
+                iosPairingCard
+
+                // ── 5. Master Password, Screen Shield & Keychain ──
                 securityCard
 
-                // ── 4. Security Posture & Tamper-Evident Audit Chain ──
+                // ── 6. Security Posture & Tamper-Evident Audit Chain ──
                 auditCard
 
-                // ── 5. Import / Encrypted Export ──
+                // ── 7. Import / Encrypted Export ──
                 importExportCard
             }
             .padding(24)
@@ -55,6 +66,9 @@ struct SyncFluxView: View {
         .onAppear {
             loadFields()
             Task { await model.loadSecurity() }
+        }
+        .onDisappear {
+            pairingURI = nil
         }
         .onChange(of: model.syncStatus?.peerUrl) { _, _ in loadFields() }
     }
@@ -219,6 +233,189 @@ struct SyncFluxView: View {
         }
         .padding(18)
         .well(radius: 14)
+    }
+
+    private var sshAgentCard: some View {
+        let info = model.sshAgentInfo
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                HStack(spacing: 8) {
+                    Image(systemName: "terminal.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(A.ok)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Built-in SSH Agent (Touch ID Approval)")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(A.text)
+                        Text("Serves your vault SSH keys via `~/.axion/agent.sock` with per-sign Touch ID confirmation.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(A.muted)
+                    }
+                }
+                Spacer()
+                HStack(spacing: 6) {
+                    Dot(color: info?.listening == true && (info?.enabled ?? true) ? A.ok : A.warn, glow: info?.listening == true)
+                    Text(info?.listening == true ? "\(info?.keysLoaded ?? 0) keys live" : "Offline")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(A.text)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(A.raised, in: Capsule())
+            }
+
+            HStack(spacing: 16) {
+                Toggle("Serve SSH keys", isOn: Binding(
+                    get: { model.status?.sshAgentEnabled ?? true },
+                    set: { val in
+                        Task {
+                            _ = try? await model.client.setSettings(sshAgentEnabled: val)
+                            await model.refreshAll()
+                            await model.loadSecurity()
+                            model.toast(val ? "SSH Agent enabled" : "SSH Agent paused")
+                        }
+                    }
+                ))
+                .toggleStyle(.switch)
+                .font(.system(size: 12.5))
+
+                Toggle("Require Touch ID on sign", isOn: Binding(
+                    get: { model.status?.sshAgentTouchId ?? true },
+                    set: { val in
+                        Task {
+                            _ = try? await model.client.setSettings(sshAgentTouchId: val)
+                            await model.refreshAll()
+                            await model.loadSecurity()
+                            model.toast(val ? "Touch ID required for SSH signing" : "Touch ID SSH prompt disabled")
+                        }
+                    }
+                ))
+                .toggleStyle(.switch)
+                .font(.system(size: 12.5))
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Text("Grace")
+                        .font(.system(size: 12))
+                        .foregroundStyle(A.muted)
+                    Picker("", selection: $sshGraceSeconds) {
+                        Text("Always ask").tag(UInt64(0))
+                        Text("1 min").tag(UInt64(60))
+                        Text("5 min").tag(UInt64(300))
+                    }
+                    .labelsHidden()
+                    .frame(width: 100)
+                    .onChange(of: sshGraceSeconds) { _, v in
+                        Task {
+                            _ = try? await model.client.setSettings(sshAgentGraceSeconds: v)
+                            await model.loadSecurity()
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    let sock = info?.socketPath ?? "~/.axion/agent.sock"
+                    model.copySecret("export SSH_AUTH_SOCK=\"\(sock)\"", label: "SSH_AUTH_SOCK export", sensitive: false)
+                } label: {
+                    Label("Copy SSH_AUTH_SOCK", systemImage: "doc.on.doc")
+                }
+                .buttonStyle(PillButtonStyle(kind: .secondary, height: 28))
+
+                Button {
+                    Task { await model.installSshAgentConfig() }
+                } label: {
+                    Label(info?.sshConfigInstalled == true ? "~/.ssh/config Ready" : "Configure ~/.ssh/config", systemImage: "checkmark.shield")
+                }
+                .buttonStyle(PillButtonStyle(kind: info?.sshConfigInstalled == true ? .secondary : .primary, height: 28))
+
+                Spacer()
+
+                if let keys = info?.keys, !keys.isEmpty {
+                    Text(keys.map(\.title).joined(separator: " · "))
+                        .font(A.mono(11))
+                        .foregroundStyle(A.faint)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(18)
+        .well(radius: 14)
+    }
+
+    private var iosPairingCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                HStack(spacing: 8) {
+                    Image(systemName: "iphone.gen3.radiowaves.left.and.right")
+                        .font(.system(size: 17))
+                        .foregroundStyle(A.info)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("iOS Companion & AutoFill Pairing")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(A.text)
+                        Text("Scan in Axion for iOS to sync over Tailscale & iCloud Drive and unlock iOS QuickType AutoFill.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(A.muted)
+                    }
+                }
+                Spacer()
+                if pairingURI != nil {
+                    Button("Hide QR") { pairingURI = nil }
+                        .buttonStyle(PillButtonStyle(kind: .secondary, height: 28))
+                } else {
+                    Button {
+                        Task { pairingURI = await model.generatePairingURI() }
+                    } label: {
+                        Label("Show Pairing QR", systemImage: "qrcode")
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .primary, height: 28))
+                }
+            }
+
+            if let uri = pairingURI, let qrImage = renderQRCode(uri) {
+                HStack(spacing: 18) {
+                    Image(nsImage: qrImage)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 156, height: 156)
+                        .padding(10)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Keep this QR code private")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(A.warn)
+                        Text("Contains your 256-bit vault key, Tailscale peer address, and HMAC sync secret. Protected by Screen Capture Shield while visible.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(A.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button {
+                            model.copySecret(uri, label: "iOS pairing URI", sensitive: true)
+                        } label: {
+                            Label("Copy Pairing URI", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(PillButtonStyle(kind: .secondary, height: 28))
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .padding(18)
+        .well(radius: 14)
+    }
+
+    private func renderQRCode(_ string: String) -> NSImage? {
+        let ctx = CIContext()
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(string.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 6, y: 6))
+        guard let cg = ctx.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: 156, height: 156))
     }
 
     private var securityCard: some View {
@@ -537,5 +734,6 @@ struct SyncFluxView: View {
         peerUrl = model.syncStatus?.peerUrl ?? ""
         autolockMinutes = model.status?.autolockMinutes ?? 15
         clipboardClear = model.status?.clipboardClearSeconds ?? 30
+        sshGraceSeconds = model.status?.sshAgentGraceSeconds ?? 0
     }
 }

@@ -39,6 +39,7 @@ final class AppModel {
     var healthReport: HealthReport?
     var securityPosture: SecurityPosture?
     var auditReport: AuditLogReport?
+    var sshAgentInfo: SshAgentInfo?
 
     var items: [ItemSummary] = [] {
         didSet { rebuildIndices() }
@@ -389,8 +390,92 @@ final class AppModel {
     func loadSecurity() async {
         async let secReq = client.securityInfo()
         async let auditReq = client.auditLog(limit: 25)
+        async let sshReq = client.sshAgentStatus()
         securityPosture = try? await secReq
         auditReport = try? await auditReq
+        sshAgentInfo = try? await sshReq
+    }
+
+    func installSshAgentConfig() async {
+        do {
+            let path = try await client.installSshConfig()
+            await loadSecurity()
+            toast("Configured IdentityAgent in \(path)")
+        } catch {
+            toast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func generatePairingURI() async -> String? {
+        if BiometricGate.canUseTouchID() {
+            let ok = await BiometricGate.authenticate(reason: "Authenticate to generate iPhone / iPad pairing QR code")
+            guard ok else {
+                toast("Pairing cancelled", isError: true)
+                return nil
+            }
+        }
+        do {
+            let bundle = try await client.pairingPayload()
+            return try bundle.toPairingURI()
+        } catch {
+            toast(error.localizedDescription, isError: true)
+            return nil
+        }
+    }
+
+    func attachFile(to itemId: String, url: URL) async {
+        do {
+            let data = try Data(contentsOf: url)
+            if data.count > 16 * 1024 * 1024 {
+                toast("Attachment exceeds 16 MiB limit", isError: true)
+                return
+            }
+            let filename = url.lastPathComponent
+            let mime = mimeType(for: url)
+            let meta = try await client.addAttachment(itemId: itemId, filename: filename, mimeType: mime, data: data)
+            await refreshAll()
+            toast("Attached \(meta.filename) (AES-256-GCM encrypted)")
+        } catch {
+            toast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func exportAttachment(itemId: String, attachment: AttachmentMeta) async {
+        do {
+            let (meta, raw) = try await client.getAttachment(itemId: itemId, attachmentId: attachment.id)
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = meta.filename
+            panel.canCreateDirectories = true
+            guard panel.runModal() == .OK, let dest = panel.url else { return }
+            try raw.write(to: dest, options: .atomic)
+            toast("Saved \(meta.filename)")
+        } catch {
+            toast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func deleteAttachment(itemId: String, attachment: AttachmentMeta) async {
+        do {
+            _ = try await client.deleteAttachment(itemId: itemId, attachmentId: attachment.id)
+            await refreshAll()
+            toast("Removed \(attachment.filename)")
+        } catch {
+            toast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func mimeType(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "pdf": return "application/pdf"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "txt", "md", "log", "conf": return "text/plain"
+        case "json": return "application/json"
+        case "pem", "crt", "cer", "pub": return "application/x-pem-file"
+        case "p12", "pfx": return "application/x-pkcs12"
+        case "zip": return "application/zip"
+        default: return "application/octet-stream"
+        }
     }
 
     func migrateToKeychain() async {

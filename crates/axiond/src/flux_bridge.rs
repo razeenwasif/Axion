@@ -375,6 +375,7 @@ pub fn flux_upsert_login(state: &DaemonState, cred: FluxCredential) -> Result<St
             favorite: false,
             pinned: false,
             custom_fields: vec![],
+            attachments: vec![],
             created_ms: if cred.created_ms > 0 { cred.created_ms } else { now },
             updated_ms: now,
             last_used_ms: now,

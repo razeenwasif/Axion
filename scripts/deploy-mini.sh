@@ -110,6 +110,7 @@ ssh "${SSH_OPTS[@]}" "$HOST" 'mkdir -p ~/.axion/bin ~/.cargo/bin ~/Library/Launc
 
 scp -q "${SSH_OPTS[@]}" "$AXION_HOME/bin/axiond" "$HOST:.axion/bin/.axiond.new"
 scp -q "${SSH_OPTS[@]}" "$AXION_HOME/bin/axion" "$HOST:.axion/bin/.axion.new"
+scp -q "${SSH_OPTS[@]}" "$AXION_HOME/bin/axion-touchid" "$HOST:.axion/bin/.axion-touchid.new"
 scp -q "${SSH_OPTS[@]}" "$STAGE/key.bin" "$HOST:.axion/.key.bin.new"
 scp -q "${SSH_OPTS[@]}" "$STAGE/meta.json" "$HOST:.axion/.meta.json.new"
 scp -q "${SSH_OPTS[@]}" "$STAGE/sync.json" "$HOST:.axion/.sync.json.new"
@@ -140,6 +141,7 @@ ssh "${SSH_OPTS[@]}" "$HOST" "
   chmod 600 ~/.axion/.key.bin.new ~/.axion/.meta.json.new ~/.axion/.sync.json.new
   mv -f ~/.axion/bin/.axiond.new ~/.axion/bin/axiond
   mv -f ~/.axion/bin/.axion.new ~/.axion/bin/axion
+  mv -f ~/.axion/bin/.axion-touchid.new ~/.axion/bin/axion-touchid
   mv -f ~/.axion/.key.bin.new ~/.axion/key.bin
   mv -f ~/.axion/.meta.json.new ~/.axion/meta.json
   mv -f ~/.axion/.sync.json.new ~/.axion/sync.json

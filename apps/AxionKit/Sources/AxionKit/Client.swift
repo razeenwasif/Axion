@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import LocalAuthentication
 
@@ -15,6 +14,9 @@ public enum AxionClientError: LocalizedError, Sendable {
         }
     }
 }
+
+#if os(macOS)
+import Darwin
 
 /// Persistent keep-alive POSIX Unix domain socket actor with automatic reconnect
 /// and strict owner/permission verification on `~/.axion/axiond.sock`.
@@ -229,18 +231,32 @@ public final class AxionClient: Sendable {
         return try await call("disable_master_password", params: P(password: password))
     }
 
-    public func setSettings(autolockMinutes: UInt64? = nil, clipboardClearSeconds: UInt64? = nil, fluxAutoSync: Bool? = nil, icloudMirror: Bool? = nil) async throws -> VaultStatus {
+    public func setSettings(
+        autolockMinutes: UInt64? = nil,
+        clipboardClearSeconds: UInt64? = nil,
+        fluxAutoSync: Bool? = nil,
+        icloudMirror: Bool? = nil,
+        sshAgentEnabled: Bool? = nil,
+        sshAgentTouchId: Bool? = nil,
+        sshAgentGraceSeconds: UInt64? = nil
+    ) async throws -> VaultStatus {
         struct P: Encodable {
             let autolock_minutes: UInt64?
             let clipboard_clear_seconds: UInt64?
             let flux_auto_sync: Bool?
             let icloud_mirror: Bool?
+            let ssh_agent_enabled: Bool?
+            let ssh_agent_touchid: Bool?
+            let ssh_agent_grace_seconds: UInt64?
         }
         return try await call("set_settings", params: P(
             autolock_minutes: autolockMinutes,
             clipboard_clear_seconds: clipboardClearSeconds,
             flux_auto_sync: fluxAutoSync,
-            icloud_mirror: icloudMirror
+            icloud_mirror: icloudMirror,
+            ssh_agent_enabled: sshAgentEnabled,
+            ssh_agent_touchid: sshAgentTouchId,
+            ssh_agent_grace_seconds: sshAgentGraceSeconds
         ))
     }
 
@@ -370,6 +386,58 @@ public final class AxionClient: Sendable {
         struct P: Encodable { let path: String; let format: String; let passphrase: String }
         return try await call("export_file", params: P(path: path, format: format, passphrase: passphrase))
     }
+
+    // MARK: - Encrypted Attachments, SSH Agent & Companion Pairing
+
+    public func addAttachment(itemId: String, filename: String, mimeType: String, data: Data) async throws -> AttachmentMeta {
+        struct P: Encodable {
+            let item_id: String
+            let filename: String
+            let mime_type: String
+            let data_b64: String
+        }
+        return try await call("add_attachment", params: P(
+            item_id: itemId,
+            filename: filename,
+            mime_type: mimeType,
+            data_b64: data.base64EncodedString()
+        ))
+    }
+
+    public func getAttachment(itemId: String, attachmentId: String) async throws -> (AttachmentMeta, Data) {
+        struct P: Encodable {
+            let item_id: String
+            let attachment_id: String
+        }
+        let payload: AttachmentPayload = try await call("get_attachment", params: P(item_id: itemId, attachment_id: attachmentId))
+        guard let raw = Data(base64Encoded: payload.dataB64) else {
+            throw AxionClientError.decode("invalid attachment base64")
+        }
+        return (payload.meta, raw)
+    }
+
+    public func deleteAttachment(itemId: String, attachmentId: String) async throws -> Bool {
+        struct P: Encodable {
+            let item_id: String
+            let attachment_id: String
+        }
+        let res: [String: Bool] = try await call("delete_attachment", params: P(item_id: itemId, attachment_id: attachmentId))
+        return res["deleted"] ?? false
+    }
+
+    public func sshAgentStatus() async throws -> SshAgentInfo {
+        try await call("ssh_agent_status")
+    }
+
+    public func installSshConfig() async throws -> String {
+        struct R: Decodable { let path: String }
+        let res: R = try await call("install_ssh_config")
+        return res.path
+    }
+
+    public func pairingPayload() async throws -> PairingBundle {
+        try await call("pairing_payload")
+    }
 }
 
 private struct AnyCodableValue: Decodable {}
@@ -379,8 +447,9 @@ private struct RpcEnvelope<T: Decodable>: Decodable {
     let result: T?
     let error: String?
 }
+#endif
 
-/// Biometric / macOS device owner authentication via Touch ID or login password.
+/// Biometric / device owner authentication via Touch ID, Face ID, or passcode.
 public enum BiometricGate {
     public static func canUseTouchID() -> Bool {
         let ctx = LAContext()
@@ -390,7 +459,7 @@ public enum BiometricGate {
 
     public static func authenticate(reason: String) async -> Bool {
         let ctx = LAContext()
-        ctx.localizedFallbackTitle = "Use Password"
+        ctx.localizedFallbackTitle = "Use Passcode"
         do {
             return try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
         } catch {

@@ -296,6 +296,59 @@ public enum ItemPayload: Codable, Sendable, Hashable {
     }
 }
 
+public struct AttachmentMeta: Codable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var filename: String
+    public var mimeType: String
+    public var sizeBytes: UInt64
+    public var sha256: String
+    public var createdMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case id, filename, sha256
+        case mimeType = "mime_type"
+        case sizeBytes = "size_bytes"
+        case createdMs = "created_ms"
+    }
+
+    public init(id: String = UUID().uuidString, filename: String, mimeType: String, sizeBytes: UInt64, sha256: String, createdMs: UInt64 = 0) {
+        self.id = id
+        self.filename = filename
+        self.mimeType = mimeType
+        self.sizeBytes = sizeBytes
+        self.sha256 = sha256
+        self.createdMs = createdMs
+    }
+}
+
+public struct EncryptedAttachment: Codable, Sendable, Hashable {
+    public var itemId: String
+    public var sha256: String
+    public var ciphertextB64: String
+
+    enum CodingKeys: String, CodingKey {
+        case sha256
+        case itemId = "item_id"
+        case ciphertextB64 = "ciphertext_b64"
+    }
+
+    public init(itemId: String, sha256: String, ciphertextB64: String) {
+        self.itemId = itemId
+        self.sha256 = sha256
+        self.ciphertextB64 = ciphertextB64
+    }
+}
+
+public struct AttachmentPayload: Codable, Sendable {
+    public let meta: AttachmentMeta
+    public let dataB64: String
+
+    enum CodingKeys: String, CodingKey {
+        case meta
+        case dataB64 = "data_b64"
+    }
+}
+
 public struct VaultItem: Codable, Sendable, Identifiable, Hashable {
     public var id: String
     public var title: String
@@ -305,13 +358,14 @@ public struct VaultItem: Codable, Sendable, Identifiable, Hashable {
     public var favorite: Bool
     public var pinned: Bool
     public var customFields: [CustomField]
+    public var attachments: [AttachmentMeta]
     public var createdMs: UInt64
     public var updatedMs: UInt64
     public var lastUsedMs: UInt64
     public var trashedMs: UInt64?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, payload, notes, tags, favorite, pinned
+        case id, title, payload, notes, tags, favorite, pinned, attachments
         case customFields = "custom_fields"
         case createdMs = "created_ms"
         case updatedMs = "updated_ms"
@@ -328,6 +382,7 @@ public struct VaultItem: Codable, Sendable, Identifiable, Hashable {
         favorite: Bool = false,
         pinned: Bool = false,
         customFields: [CustomField] = [],
+        attachments: [AttachmentMeta] = [],
         createdMs: UInt64 = 0,
         updatedMs: UInt64 = 0,
         lastUsedMs: UInt64 = 0,
@@ -341,13 +396,95 @@ public struct VaultItem: Codable, Sendable, Identifiable, Hashable {
         self.favorite = favorite
         self.pinned = pinned
         self.customFields = customFields
+        self.attachments = attachments
         self.createdMs = createdMs
         self.updatedMs = updatedMs
         self.lastUsedMs = lastUsedMs
         self.trashedMs = trashedMs
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        payload = try c.decode(ItemPayload.self, forKey: .payload)
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        customFields = try c.decodeIfPresent([CustomField].self, forKey: .customFields) ?? []
+        attachments = try c.decodeIfPresent([AttachmentMeta].self, forKey: .attachments) ?? []
+        createdMs = try c.decodeIfPresent(UInt64.self, forKey: .createdMs) ?? 0
+        updatedMs = try c.decodeIfPresent(UInt64.self, forKey: .updatedMs) ?? 0
+        lastUsedMs = try c.decodeIfPresent(UInt64.self, forKey: .lastUsedMs) ?? 0
+        trashedMs = try c.decodeIfPresent(UInt64.self, forKey: .trashedMs)
+    }
+
     public var isTrashed: Bool { trashedMs != nil }
+
+    public var primaryTotpUri: String? {
+        if case .login(let l) = payload, !l.totp.trimmingCharacters(in: .whitespaces).isEmpty {
+            return l.totp.trimmingCharacters(in: .whitespaces)
+        }
+        return customFields.first(where: { $0.kind == .totp && !$0.value.trimmingCharacters(in: .whitespaces).isEmpty })?.value.trimmingCharacters(in: .whitespaces)
+    }
+
+    public var computedSubtitle: String {
+        switch payload {
+        case .login(let l):
+            if !l.username.trimmingCharacters(in: .whitespaces).isEmpty { return l.username }
+            return l.urls.first.map(AxionHost.hostOf) ?? ""
+        case .card(let c):
+            let digits = c.number.filter(\.isNumber)
+            if digits.count >= 4 {
+                let tail = String(digits.suffix(4))
+                return c.brand.isEmpty ? "•••• \(tail)" : "\(c.brand) •••• \(tail)"
+            }
+            return c.cardholder
+        case .identity(let i):
+            if !i.documentType.isEmpty { return i.documentType }
+            return i.fullName.isEmpty ? i.email : i.fullName
+        case .apiKey(let a):
+            return [a.provider, a.environment].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .sshKey(let s):
+            if !s.hostAlias.isEmpty { return s.hostAlias }
+            return s.keyType.isEmpty ? s.fingerprint : s.keyType
+        case .cryptoRecovery(let c):
+            if !c.network.isEmpty { return c.network }
+            return c.walletAddress.isEmpty ? "Recovery phrase" : c.walletAddress
+        case .bankAccount(let b):
+            return b.bankName.isEmpty ? b.accountHolder : b.bankName
+        case .secureNote(let n):
+            return n.subtitle.isEmpty ? String(n.body.prefix(48)) : n.subtitle
+        }
+    }
+
+    public var primaryHost: String? {
+        switch payload {
+        case .login(let l):
+            return l.urls.first.map(AxionHost.hostOf).flatMap { $0.isEmpty ? nil : $0 }
+        case .apiKey(let a):
+            let h = AxionHost.hostOf(a.endpoint)
+            return h.isEmpty ? nil : h
+        default:
+            return nil
+        }
+    }
+}
+
+public enum AxionHost {
+    public static func hostOf(_ url: String) -> String {
+        var s = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = s.range(of: "://") { s = String(s[range.upperBound...]) }
+        if let slash = s.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) { s = String(s[..<slash]) }
+        if let at = s.lastIndex(of: "@") { s = String(s[s.index(after: at)...]) }
+        if let colon = s.firstIndex(of: ":") { s = String(s[..<colon]) }
+        s = s.lowercased()
+        if s.hasPrefix("www.") && s.dropFirst(4).contains(".") {
+            return String(s.dropFirst(4))
+        }
+        return s
+    }
 }
 
 public struct ItemSummary: Codable, Sendable, Identifiable, Hashable {
@@ -361,6 +498,7 @@ public struct ItemSummary: Codable, Sendable, Identifiable, Hashable {
     public let pinned: Bool
     public let hasTotp: Bool
     public let fluxSynced: Bool
+    public let attachmentCount: Int
     public let createdMs: UInt64
     public let updatedMs: UInt64
     public let lastUsedMs: UInt64
@@ -371,10 +509,52 @@ public struct ItemSummary: Codable, Sendable, Identifiable, Hashable {
         case primaryHost = "primary_host"
         case hasTotp = "has_totp"
         case fluxSynced = "flux_synced"
+        case attachmentCount = "attachment_count"
         case createdMs = "created_ms"
         case updatedMs = "updated_ms"
         case lastUsedMs = "last_used_ms"
         case trashedMs = "trashed_ms"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        kind = try c.decode(ItemKind.self, forKey: .kind)
+        subtitle = try c.decode(String.self, forKey: .subtitle)
+        primaryHost = try c.decodeIfPresent(String.self, forKey: .primaryHost)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        hasTotp = try c.decodeIfPresent(Bool.self, forKey: .hasTotp) ?? false
+        fluxSynced = try c.decodeIfPresent(Bool.self, forKey: .fluxSynced) ?? false
+        attachmentCount = try c.decodeIfPresent(Int.self, forKey: .attachmentCount) ?? 0
+        createdMs = try c.decodeIfPresent(UInt64.self, forKey: .createdMs) ?? 0
+        updatedMs = try c.decodeIfPresent(UInt64.self, forKey: .updatedMs) ?? 0
+        lastUsedMs = try c.decodeIfPresent(UInt64.self, forKey: .lastUsedMs) ?? 0
+        trashedMs = try c.decodeIfPresent(UInt64.self, forKey: .trashedMs)
+    }
+
+    public init(from item: VaultItem) {
+        self.id = item.id
+        self.title = item.title
+        self.kind = item.payload.kind
+        self.subtitle = item.computedSubtitle
+        self.primaryHost = item.primaryHost
+        self.tags = item.tags
+        self.favorite = item.favorite
+        self.pinned = item.pinned
+        self.hasTotp = item.primaryTotpUri != nil
+        if case .login(let l) = item.payload {
+            self.fluxSynced = l.fluxId != nil || item.tags.contains("flux")
+        } else {
+            self.fluxSynced = false
+        }
+        self.attachmentCount = item.attachments.count
+        self.createdMs = item.createdMs
+        self.updatedMs = item.updatedMs
+        self.lastUsedMs = item.lastUsedMs
+        self.trashedMs = item.trashedMs
     }
 
     public var isTrashed: Bool { trashedMs != nil }
@@ -393,6 +573,9 @@ public struct VaultStatus: Codable, Sendable {
     public let clipboardClearSeconds: UInt64
     public let fluxAutoSync: Bool
     public let icloudMirror: Bool
+    public let sshAgentEnabled: Bool
+    public let sshAgentTouchId: Bool
+    public let sshAgentGraceSeconds: UInt64
     public let digest: String
 
     enum CodingKeys: String, CodingKey {
@@ -407,6 +590,29 @@ public struct VaultStatus: Codable, Sendable {
         case clipboardClearSeconds = "clipboard_clear_seconds"
         case fluxAutoSync = "flux_auto_sync"
         case icloudMirror = "icloud_mirror"
+        case sshAgentEnabled = "ssh_agent_enabled"
+        case sshAgentTouchId = "ssh_agent_touchid"
+        case sshAgentGraceSeconds = "ssh_agent_grace_seconds"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceName = try c.decode(String.self, forKey: .deviceName)
+        vaultId = try c.decode(String.self, forKey: .vaultId)
+        locked = try c.decode(Bool.self, forKey: .locked)
+        protection = try c.decode(String.self, forKey: .protection)
+        keySource = try c.decode(String.self, forKey: .keySource)
+        totalItems = try c.decode(Int.self, forKey: .totalItems)
+        trashedItems = try c.decode(Int.self, forKey: .trashedItems)
+        loginCount = try c.decode(Int.self, forKey: .loginCount)
+        autolockMinutes = try c.decode(UInt64.self, forKey: .autolockMinutes)
+        clipboardClearSeconds = try c.decode(UInt64.self, forKey: .clipboardClearSeconds)
+        fluxAutoSync = try c.decode(Bool.self, forKey: .fluxAutoSync)
+        icloudMirror = try c.decode(Bool.self, forKey: .icloudMirror)
+        sshAgentEnabled = try c.decodeIfPresent(Bool.self, forKey: .sshAgentEnabled) ?? true
+        sshAgentTouchId = try c.decodeIfPresent(Bool.self, forKey: .sshAgentTouchId) ?? true
+        sshAgentGraceSeconds = try c.decodeIfPresent(UInt64.self, forKey: .sshAgentGraceSeconds) ?? 0
+        digest = try c.decode(String.self, forKey: .digest)
     }
 }
 
@@ -447,6 +653,13 @@ public struct MergeStats: Codable, Sendable {
     public let updated: Int
     public let deleted: Int
     public let unchanged: Int
+
+    public init(added: Int, updated: Int, deleted: Int, unchanged: Int) {
+        self.added = added
+        self.updated = updated
+        self.deleted = deleted
+        self.unchanged = unchanged
+    }
 }
 
 public struct SyncResult: Codable, Sendable {
@@ -690,5 +903,139 @@ public struct SecurityPosture: Codable, Sendable {
         case auditChainValid = "audit_chain_valid"
         case auditEntries = "audit_entries"
         case unlockFailures = "unlock_failures"
+    }
+}
+
+public struct SshAgentKeyInfo: Codable, Sendable, Identifiable, Hashable {
+    public var id: String { "\(itemId)-\(fingerprint)" }
+    public let itemId: String
+    public let title: String
+    public let keyType: String
+    public let fingerprint: String
+    public let comment: String
+
+    enum CodingKeys: String, CodingKey {
+        case title, fingerprint, comment
+        case itemId = "item_id"
+        case keyType = "key_type"
+    }
+}
+
+public struct SshAgentInfo: Codable, Sendable {
+    public let enabled: Bool
+    public let listening: Bool
+    public let socketPath: String
+    public let requireTouchId: Bool
+    public let touchIdHelperReady: Bool
+    public let graceSeconds: UInt64
+    public let keysLoaded: Int
+    public let keys: [SshAgentKeyInfo]
+    public let sshConfigInstalled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, listening, keys
+        case socketPath = "socket_path"
+        case requireTouchId = "require_touchid"
+        case touchIdHelperReady = "touchid_helper_ready"
+        case graceSeconds = "grace_seconds"
+        case keysLoaded = "keys_loaded"
+        case sshConfigInstalled = "ssh_config_installed"
+    }
+}
+
+public struct PairingBundle: Codable, Sendable, Equatable {
+    public let version: UInt32
+    public let vaultId: String
+    public let deviceName: String
+    public let peerUrl: String?
+    public let syncToken: String
+    public let vaultKeyHex: String
+    public let icloudMirror: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case version
+        case vaultId = "vault_id"
+        case deviceName = "device_name"
+        case peerUrl = "peer_url"
+        case syncToken = "sync_token"
+        case vaultKeyHex = "vault_key_hex"
+        case icloudMirror = "icloud_mirror"
+    }
+
+    public init(version: UInt32 = 1, vaultId: String, deviceName: String, peerUrl: String?, syncToken: String, vaultKeyHex: String, icloudMirror: Bool) {
+        self.version = version
+        self.vaultId = vaultId
+        self.deviceName = deviceName
+        self.peerUrl = peerUrl
+        self.syncToken = syncToken
+        self.vaultKeyHex = vaultKeyHex
+        self.icloudMirror = icloudMirror
+    }
+}
+
+public struct SyncEnvelopeHeader: Codable, Sendable, Equatable {
+    public let vaultId: String
+    public let sourceDevice: String
+    public let updatedMs: UInt64
+    public let digest: String
+    public let itemCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case digest
+        case vaultId = "vault_id"
+        case sourceDevice = "source_device"
+        case updatedMs = "updated_ms"
+        case itemCount = "item_count"
+    }
+
+    public init(vaultId: String, sourceDevice: String, updatedMs: UInt64, digest: String, itemCount: Int) {
+        self.vaultId = vaultId
+        self.sourceDevice = sourceDevice
+        self.updatedMs = updatedMs
+        self.digest = digest
+        self.itemCount = itemCount
+    }
+}
+
+/// Full decrypted Axion vault JSON schema matching Rust `axion_vault::Vault`.
+public struct VaultDocument: Codable, Sendable {
+    public var version: UInt32
+    public var vaultId: String
+    public var items: [VaultItem]
+    public var tombstones: [String: UInt64]
+    public var attachmentBlobs: [String: EncryptedAttachment]
+
+    enum CodingKeys: String, CodingKey {
+        case version, items, tombstones
+        case vaultId = "vault_id"
+        case attachmentBlobs = "attachment_blobs"
+    }
+
+    public init(
+        version: UInt32 = 2,
+        vaultId: String = UUID().uuidString,
+        items: [VaultItem] = [],
+        tombstones: [String: UInt64] = [:],
+        attachmentBlobs: [String: EncryptedAttachment] = [:]
+    ) {
+        self.version = version
+        self.vaultId = vaultId
+        self.items = items
+        self.tombstones = tombstones
+        self.attachmentBlobs = attachmentBlobs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(UInt32.self, forKey: .version) ?? 2
+        vaultId = try c.decodeIfPresent(String.self, forKey: .vaultId) ?? UUID().uuidString
+        items = try c.decodeIfPresent([VaultItem].self, forKey: .items) ?? []
+        tombstones = try c.decodeIfPresent([String: UInt64].self, forKey: .tombstones) ?? [:]
+        attachmentBlobs = try c.decodeIfPresent([String: EncryptedAttachment].self, forKey: .attachmentBlobs) ?? [:]
+    }
+
+    public var activeItems: [VaultItem] { items.filter { !$0.isTrashed } }
+    public var activeLogins: [VaultItem] {
+        activeItems.filter { if case .login = $0.payload { return true } else { return false } }
     }
 }

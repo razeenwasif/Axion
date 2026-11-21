@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use crate::audit::constant_time_eq;
 use crate::state::{icloud_sync_path, write_secret_atomic, DaemonState};
 
-const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_HEADER_LINE_BYTES: usize = 4096;
 const MAX_HEADERS: usize = 32;
 const IO_TIMEOUT: Duration = Duration::from_secs(6);

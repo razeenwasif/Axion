@@ -9,7 +9,7 @@ use axion_vault::health::HealthReport;
 use axion_vault::import::FluxCredential;
 use axion_vault::sync::MergeStats;
 use axion_vault::totp::TotpCode;
-use axion_vault::{HostMatch, ItemKind, VaultItem};
+use axion_vault::{AttachmentMeta, HostMatch, ItemKind, VaultItem};
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -41,6 +41,12 @@ pub enum Method {
         clipboard_clear_seconds: Option<u64>,
         flux_auto_sync: Option<bool>,
         icloud_mirror: Option<bool>,
+        #[serde(default)]
+        ssh_agent_enabled: Option<bool>,
+        #[serde(default)]
+        ssh_agent_touchid: Option<bool>,
+        #[serde(default)]
+        ssh_agent_grace_seconds: Option<u64>,
     },
 
     // Vault CRUD
@@ -121,6 +127,30 @@ pub enum Method {
         limit: Option<usize>,
     },
     MigrateKeyToKeychain,
+
+    // Encrypted Document Attachments (stored inside AXIONDB2 & synced via AXIONSY2)
+    AddAttachment {
+        item_id: String,
+        filename: String,
+        #[serde(default)]
+        mime_type: String,
+        data_b64: String,
+    },
+    GetAttachment {
+        item_id: String,
+        attachment_id: String,
+    },
+    DeleteAttachment {
+        item_id: String,
+        attachment_id: String,
+    },
+
+    // Built-in SSH Agent (SSH_AUTH_SOCK + Touch ID signing approval)
+    SshAgentStatus,
+    InstallSshConfig,
+
+    // Companion Device Pairing (iOS / iPadOS QR code over local verified IPC)
+    PairingPayload,
 
     // Native Flux Browser Bridge
     FluxBridgeStatus,
@@ -211,7 +241,17 @@ pub struct VaultStatus {
     pub clipboard_clear_seconds: u64,
     pub flux_auto_sync: bool,
     pub icloud_mirror: bool,
+    #[serde(default = "default_true")]
+    pub ssh_agent_enabled: bool,
+    #[serde(default = "default_true")]
+    pub ssh_agent_touchid: bool,
+    #[serde(default)]
+    pub ssh_agent_grace_seconds: u64,
     pub digest: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Safe metadata-only view for item lists (never carries raw passwords/keys/CVVs).
@@ -227,6 +267,8 @@ pub struct ItemSummary {
     pub pinned: bool,
     pub has_totp: bool,
     pub flux_synced: bool,
+    #[serde(default)]
+    pub attachment_count: usize,
     pub created_ms: u64,
     pub updated_ms: u64,
     pub last_used_ms: u64,
@@ -252,6 +294,7 @@ impl From<&VaultItem> for ItemSummary {
             pinned: item.pinned,
             has_totp: item.has_totp(),
             flux_synced,
+            attachment_count: item.attachments.len(),
             created_ms: item.created_ms,
             updated_ms: item.updated_ms,
             last_used_ms: item.last_used_ms,
@@ -356,6 +399,59 @@ pub struct SecurityPosture {
     pub audit_chain_valid: bool,
     pub audit_entries: usize,
     pub unlock_failures: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AttachmentPayload {
+    pub meta: AttachmentMeta,
+    pub data_b64: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SshAgentKeyInfo {
+    pub item_id: String,
+    pub title: String,
+    pub key_type: String,
+    pub fingerprint: String,
+    pub comment: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SshAgentInfo {
+    pub enabled: bool,
+    pub listening: bool,
+    pub socket_path: String,
+    pub require_touchid: bool,
+    pub touchid_helper_ready: bool,
+    pub grace_seconds: u64,
+    pub keys_loaded: usize,
+    pub keys: Vec<SshAgentKeyInfo>,
+    pub ssh_config_installed: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PairingBundle {
+    pub version: u32,
+    pub vault_id: String,
+    pub device_name: String,
+    pub peer_url: Option<String>,
+    pub sync_token: String,
+    pub vault_key_hex: String,
+    pub icloud_mirror: bool,
+}
+
+impl std::fmt::Debug for PairingBundle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingBundle")
+            .field("version", &self.version)
+            .field("vault_id", &self.vault_id)
+            .field("device_name", &self.device_name)
+            .field("peer_url", &self.peer_url)
+            .field("sync_token", &"<redacted>")
+            .field("vault_key_hex", &"<redacted>")
+            .field("icloud_mirror", &self.icloud_mirror)
+            .finish()
+    }
 }
 
 // Re-export key types for callers.

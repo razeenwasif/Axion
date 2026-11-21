@@ -1,6 +1,7 @@
 /target/
 /apps/Axion.xcodeproj/
 /apps/DerivedData/
+/apps/DerivedDataIOS/
 /apps/AxionKit/.build/
 /apps/AxionKit/.swiftpm/
 /dist/

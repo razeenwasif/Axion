@@ -39,18 +39,25 @@ pub struct SyncHeader {
     pub item_count: usize,
 }
 
-/// Deterministic SHA-256 digest of the canonical sorted vault state (items + tombstones).
+/// Deterministic SHA-256 digest of the canonical sorted vault state (items + tombstones + attachments).
 /// Identical vault content produces the identical digest across Macs so idle syncs skip transfer.
 pub fn content_digest(vault: &Vault) -> String {
     let mut items_sorted: Vec<&VaultItem> = vault.items.iter().collect();
     items_sorted.sort_by(|a, b| a.id.cmp(&b.id));
     let tombstones_sorted: BTreeMap<&String, &u64> = vault.tombstones.iter().collect();
+    let blobs_sorted: BTreeMap<&String, &String> = vault
+        .attachment_blobs
+        .iter()
+        .map(|(k, v)| (k, &v.sha256))
+        .collect();
 
     #[derive(Serialize)]
     struct Canonical<'a> {
         version: u32,
         items: &'a [&'a VaultItem],
         tombstones: &'a BTreeMap<&'a String, &'a u64>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        attachments: BTreeMap<&'a String, &'a String>,
     }
 
     let bytes = Zeroizing::new(
@@ -58,6 +65,7 @@ pub fn content_digest(vault: &Vault) -> String {
             version: vault.version,
             items: &items_sorted,
             tombstones: &tombstones_sorted,
+            attachments: blobs_sorted,
         })
         .unwrap_or_default(),
     );
@@ -133,6 +141,15 @@ pub fn merge_vaults(local: &mut Vault, incoming: &Vault) -> MergeStats {
     let mut merged: Vec<VaultItem> = by_id.into_values().collect();
     merged.sort_by(|a, b| a.id.cmp(&b.id));
     local.items = merged;
+
+    // 4. Merge encrypted attachment blobs and GC any unreferenced orphans.
+    for (att_id, blob) in &incoming.attachment_blobs {
+        local
+            .attachment_blobs
+            .entry(att_id.clone())
+            .or_insert_with(|| blob.clone());
+    }
+    local.gc_attachment_blobs();
     stats
 }
 
@@ -232,6 +249,7 @@ mod tests {
             favorite: false,
             pinned: false,
             custom_fields: vec![],
+            attachments: vec![],
             created_ms: 10,
             updated_ms,
             last_used_ms: 0,

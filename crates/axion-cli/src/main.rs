@@ -5,13 +5,14 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
 use axion_proto::{
-    AuditLogReport, FluxBridgeStatus, FluxSyncResult, ItemSummary, Method, RpcRequest, RpcResponse,
-    SecurityPosture, SyncResult, SyncStatus, VaultStatus,
+    AttachmentPayload, AuditLogReport, FluxBridgeStatus, FluxSyncResult, ItemSummary, Method,
+    RpcRequest, RpcResponse, SecurityPosture, SshAgentInfo, SyncResult, SyncStatus, VaultStatus,
 };
 use axion_vault::generator::{GeneratedSecret, PassphraseOptions, PasswordOptions};
 use axion_vault::health::HealthReport;
 use axion_vault::totp::TotpCode;
-use axion_vault::VaultItem;
+use axion_vault::{AttachmentMeta, VaultItem};
+use base64::Engine;
 
 fn socket_path() -> PathBuf {
     if let Ok(p) = std::env::var("AXION_SOCKET") {
@@ -226,6 +227,41 @@ fn main() {
             println!("Key migrated successfully: {}", res);
             Ok(())
         }
+        "ssh-agent" => {
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
+            match sub {
+                "status" => {
+                    let info: SshAgentInfo = unwrap_or_exit(call(Method::SshAgentStatus));
+                    println!("Axion Built-in SSH Agent");
+                    println!("  Enabled:      {} (listening={})", info.enabled, info.listening);
+                    println!("  Socket:       {}", info.socket_path);
+                    println!(
+                        "  Touch ID:     {} (helper_ready={}, grace={}s)",
+                        if info.require_touchid { "required" } else { "off" },
+                        info.touchid_helper_ready,
+                        info.grace_seconds
+                    );
+                    println!("  ~/.ssh/config:{}", if info.ssh_config_installed { " configured" } else { " not configured" });
+                    println!("  Keys loaded:  {}", info.keys_loaded);
+                    for k in info.keys {
+                        println!("    • {:<26} {:<14} {}", k.title, k.key_type, k.fingerprint);
+                    }
+                    Ok(())
+                }
+                "env" => {
+                    let info: SshAgentInfo = unwrap_or_exit(call(Method::SshAgentStatus));
+                    println!("export SSH_AUTH_SOCK=\"{}\"", info.socket_path);
+                    Ok(())
+                }
+                "install-config" => {
+                    let res: serde_json::Value = unwrap_or_exit(call(Method::InstallSshConfig));
+                    println!("Configured SSH IdentityAgent: {}", res);
+                    Ok(())
+                }
+                other => Err(format!("unknown ssh-agent subcommand '{other}' (use status|env|install-config)")),
+            }
+        }
+        "attach" => run_attach(&args),
         other => Err(format!("unknown command '{other}' (run `axion --help`)")),
     };
 
@@ -245,6 +281,126 @@ fn unwrap_or_exit<T>(res: Result<T, String>) -> T {
     }
 }
 
+fn run_attach(args: &[String]) -> Result<(), String> {
+    let sub = args.get(1).map(|s| s.as_str()).unwrap_or("");
+    match sub {
+        "add" => {
+            let needle = args.get(2).ok_or("usage: axion attach add <item-id|title> <file-path>")?;
+            let path = args.get(3).ok_or("usage: axion attach add <item-id|title> <file-path>")?;
+            let item_id = resolve_item_id(needle)?;
+            let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+            let filename = std::path::Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("attachment.bin")
+                .to_string();
+            let mime_type = guess_mime(&filename).to_string();
+            let data_b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let meta: AttachmentMeta = call(Method::AddAttachment {
+                item_id,
+                filename,
+                mime_type,
+                data_b64,
+            })?;
+            println!(
+                "Attached {} ({} bytes, id={}, sha256={}…)",
+                meta.filename,
+                meta.size_bytes,
+                meta.id,
+                meta.sha256.chars().take(12).collect::<String>()
+            );
+            Ok(())
+        }
+        "list" | "ls" => {
+            let needle = args.get(2).ok_or("usage: axion attach list <item-id|title>")?;
+            let item_id = resolve_item_id(needle)?;
+            let item: VaultItem = call(Method::GetItem { id: item_id })?;
+            if item.attachments.is_empty() {
+                println!("No attachments on '{}'.", item.title);
+            } else {
+                for a in &item.attachments {
+                    println!(
+                        "{}  {:<28} {:>9} B  {}  sha256:{}…",
+                        a.id,
+                        a.filename,
+                        a.size_bytes,
+                        a.mime_type,
+                        a.sha256.chars().take(12).collect::<String>()
+                    );
+                }
+            }
+            Ok(())
+        }
+        "get" => {
+            let needle = args.get(2).ok_or("usage: axion attach get <item-id|title> <attachment-id|filename> [out-path]")?;
+            let att_needle = args.get(3).ok_or("usage: axion attach get <item-id|title> <attachment-id|filename> [out-path]")?;
+            let item_id = resolve_item_id(needle)?;
+            let item: VaultItem = call(Method::GetItem { id: item_id.clone() })?;
+            let att = item
+                .attachments
+                .iter()
+                .find(|a| a.id == *att_needle || a.filename.eq_ignore_ascii_case(att_needle))
+                .ok_or_else(|| format!("no attachment matching '{att_needle}'"))?;
+            let payload: AttachmentPayload = call(Method::GetAttachment {
+                item_id,
+                attachment_id: att.id.clone(),
+            })?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&payload.data_b64)
+                .map_err(|e| format!("base64 decode: {e}"))?;
+            let out = args
+                .get(4)
+                .cloned()
+                .unwrap_or_else(|| payload.meta.filename.clone());
+            std::fs::write(&out, &bytes).map_err(|e| format!("write {out}: {e}"))?;
+            println!("Saved {} ({} bytes)", out, bytes.len());
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let needle = args.get(2).ok_or("usage: axion attach rm <item-id|title> <attachment-id|filename>")?;
+            let att_needle = args.get(3).ok_or("usage: axion attach rm <item-id|title> <attachment-id|filename>")?;
+            let item_id = resolve_item_id(needle)?;
+            let item: VaultItem = call(Method::GetItem { id: item_id.clone() })?;
+            let att = item
+                .attachments
+                .iter()
+                .find(|a| a.id == *att_needle || a.filename.eq_ignore_ascii_case(att_needle))
+                .ok_or_else(|| format!("no attachment matching '{att_needle}'"))?;
+            let _: serde_json::Value = call(Method::DeleteAttachment {
+                item_id,
+                attachment_id: att.id.clone(),
+            })?;
+            println!("Deleted attachment {} ({})", att.filename, att.id);
+            Ok(())
+        }
+        _ => Err("usage: axion attach <add|list|get|rm> ...".into()),
+    }
+}
+
+fn resolve_item_id(needle: &str) -> Result<String, String> {
+    let items: Vec<ItemSummary> = call(Method::ListItems { include_trashed: false })?;
+    items
+        .into_iter()
+        .find(|i| i.id == needle || i.title.eq_ignore_ascii_case(needle))
+        .map(|i| i.id)
+        .ok_or_else(|| format!("no item matching '{needle}'"))
+}
+
+fn guess_mime(filename: &str) -> &'static str {
+    let ext = filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "txt" | "md" | "log" | "conf" | "cfg" => "text/plain",
+        "json" => "application/json",
+        "pem" | "crt" | "cer" | "pub" => "application/x-pem-file",
+        "p12" | "pfx" => "application/x-pkcs12",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
 fn print_help() {
     println!(
         "axion — Axion Sensitive Info Vault CLI\n\n\
@@ -256,6 +412,10 @@ fn print_help() {
            gen [-l N | -p]    Generate password or memorable passphrase\n  \
            health             Run vault security audit\n  \
            sync               Trigger immediate peer + iCloud sync\n  \
+           attach <add|list|get|rm>  Manage encrypted document attachments\n  \
+           ssh-agent <status|env|install-config>  Built-in SSH agent controls\n  \
+           security           Show security posture & audit chain health\n  \
+           audit [N]          Show recent tamper-evident audit chain entries\n  \
            import-flux        Import logins from Flux browser vault\n  \
            push-flux          Push Axion logins back to Flux browser vault\n  \
            lock               Lock the vault immediately"

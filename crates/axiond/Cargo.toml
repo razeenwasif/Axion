@@ -7,11 +7,19 @@ description = "Axion vault daemon: hardened Unix socket RPC, AES-256-GCM + HKDF 
 [dependencies]
 axion-proto = { path = "../axion-proto" }
 axion-vault = { path = "../axion-vault" }
+base64.workspace = true
+ed25519-dalek.workspace = true
 hmac.workspace = true
 keyring = { version = "3", features = ["apple-native"] }
 libc.workspace = true
+p256.workspace = true
+p384.workspace = true
 parking_lot.workspace = true
+rsa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
 sha2.workspace = true
+signature.workspace = true
+ssh-key.workspace = true
 zeroize.workspace = true

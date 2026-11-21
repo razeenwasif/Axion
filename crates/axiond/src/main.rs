@@ -4,6 +4,7 @@ mod audit;
 mod flux_bridge;
 mod ipc;
 mod peer;
+mod ssh_agent;
 mod state;
 
 use std::path::PathBuf;
@@ -55,6 +56,7 @@ fn main() {
     let st = state::DaemonState::init(home, listen);
     peer::spawn_peer_server(Arc::clone(&st));
     peer::spawn_background_workers(Arc::clone(&st));
+    ssh_agent::spawn_ssh_agent(Arc::clone(&st));
 
     if let Err(e) = ipc::run_ipc_server(st) {
         eprintln!("axiond: fatal: {e}");

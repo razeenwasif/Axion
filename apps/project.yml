@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: dev.axion
   deploymentTarget:
     macOS: "15.0"
+    iOS: "18.0"
   createIntermediateGroups: true
   groupSortPosition: top
 
@@ -13,8 +14,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3"
     GENERATE_INFOPLIST_FILE: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -46,9 +47,71 @@ targets:
         CODE_SIGN_IDENTITY: "Apple Development"
         DEVELOPMENT_TEAM: C63K728GC6
 
+  AxionIOS:
+    type: application
+    platform: iOS
+    sources: [iOS]
+    dependencies:
+      - package: AxionKit
+      - target: AxionAutoFill
+        embed: true
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Axion
+        NSFaceIDUsageDescription: Axion uses Face ID to unlock your encrypted vault and protect sensitive credentials.
+        NSCameraUsageDescription: Axion uses the camera to scan the pairing QR code from your Mac.
+        NSLocalNetworkUsageDescription: Axion syncs your encrypted vault directly with your Macs over Tailscale.
+        UILaunchScreen: {}
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_NAME: Axion
+        PRODUCT_BUNDLE_IDENTIFIER: dev.axion.ios
+        CODE_SIGN_ENTITLEMENTS: iOS/AxionIOS.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: C63K728GC6
+
+  AxionAutoFill:
+    type: app-extension
+    platform: iOS
+    sources: [AutoFill]
+    dependencies:
+      - package: AxionKit
+    info:
+      path: AutoFill/Info.plist
+      properties:
+        CFBundleDisplayName: Axion AutoFill
+        NSExtension:
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              ShowsConfigurationUI: false
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).CredentialProviderViewController"
+    settings:
+      base:
+        PRODUCT_NAME: AxionAutoFill
+        PRODUCT_BUNDLE_IDENTIFIER: dev.axion.ios.autofill
+        CODE_SIGN_ENTITLEMENTS: AutoFill/AxionAutoFill.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: C63K728GC6
+
 schemes:
   AxionMac:
     build:
       targets: { AxionMac: all }
     run:
       config: Release
+  AxionIOS:
+    build:
+      targets:
+        AxionIOS: all
+        AxionAutoFill: all
+    run:
+      config: Debug

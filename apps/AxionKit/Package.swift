@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "AxionKit",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
         .library(name: "AxionKit", targets: ["AxionKit"]),
     ],
@@ -11,6 +11,11 @@ let package = Package(
         .target(
             name: "AxionKit",
             path: "Sources/AxionKit"
+        ),
+        .testTarget(
+            name: "AxionKitTests",
+            dependencies: ["AxionKit"],
+            path: "Tests/AxionKitTests"
         ),
     ]
 )

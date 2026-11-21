@@ -14,17 +14,20 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use axion_proto::{HelloInfo, Method, RpcRequest, RpcResponse, PROTOCOL_VERSION};
+use axion_proto::{AttachmentPayload, HelloInfo, Method, RpcRequest, RpcResponse, PROTOCOL_VERSION};
 use axion_vault::generator::{generate_passphrase, generate_password};
 use axion_vault::import::{export_flux_vault, import_bytes, merge_flux_credentials};
 use axion_vault::totp;
 use axion_vault::unix_ms;
+use base64::Engine;
+use zeroize::Zeroizing;
 
 use crate::flux_bridge;
 use crate::peer;
+use crate::ssh_agent;
 use crate::state::{write_secret_atomic, DaemonState};
 
-const MAX_IPC_LINE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_IPC_LINE_BYTES: u64 = 24 * 1024 * 1024;
 const MAX_IPC_CLIENTS: usize = 32;
 const IPC_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -66,7 +69,7 @@ pub fn run_ipc_server(state: Arc<DaemonState>) -> Result<(), String> {
 }
 
 /// Verify Unix socket caller UID matches current user EUID, and identify caller binary name.
-fn verify_peer(stream: &UnixStream) -> Option<String> {
+pub(crate) fn verify_peer(stream: &UnixStream) -> Option<String> {
     let fd = stream.as_raw_fd();
     let mut euid: libc::uid_t = 0;
     let mut egid: libc::gid_t = 0;
@@ -222,6 +225,9 @@ fn dispatch(state: &DaemonState, req: RpcRequest, actor: &str) -> RpcResponse {
             clipboard_clear_seconds,
             flux_auto_sync,
             icloud_mirror,
+            ssh_agent_enabled,
+            ssh_agent_touchid,
+            ssh_agent_grace_seconds,
         } => {
             {
                 let mut m = state.meta.write();
@@ -236,6 +242,15 @@ fn dispatch(state: &DaemonState, req: RpcRequest, actor: &str) -> RpcResponse {
                 }
                 if let Some(v) = icloud_mirror {
                     m.icloud_mirror = v;
+                }
+                if let Some(v) = ssh_agent_enabled {
+                    m.ssh_agent_enabled = v;
+                }
+                if let Some(v) = ssh_agent_touchid {
+                    m.ssh_agent_touchid = v;
+                }
+                if let Some(v) = ssh_agent_grace_seconds {
+                    m.ssh_agent_grace_seconds = v;
                 }
             }
             match state.save_meta() {
@@ -489,6 +504,80 @@ fn dispatch(state: &DaemonState, req: RpcRequest, actor: &str) -> RpcResponse {
                 Err(e) => RpcResponse::err(id, e),
             }
         }
+
+        // ── Encrypted Document Attachments ──
+        Method::AddAttachment {
+            item_id,
+            filename,
+            mime_type,
+            data_b64,
+        } => {
+            let decoded = match base64::engine::general_purpose::STANDARD.decode(data_b64.trim()) {
+                Ok(b) => Zeroizing::new(b),
+                Err(e) => return RpcResponse::err(id, format!("invalid base64 attachment: {e}")),
+            };
+            match state.add_attachment(&item_id, filename, mime_type, &decoded) {
+                Ok(meta) => {
+                    state.record_audit(
+                        "attachment_add",
+                        actor,
+                        &format!("item={item_id}, file={}, bytes={}", meta.filename, meta.size_bytes),
+                    );
+                    RpcResponse::ok(id, meta)
+                }
+                Err(e) => RpcResponse::err(id, e),
+            }
+        }
+        Method::GetAttachment {
+            item_id,
+            attachment_id,
+        } => match state.open_attachment(&item_id, &attachment_id) {
+            Ok((meta, bytes)) => {
+                let data_b64 = base64::engine::general_purpose::STANDARD.encode(bytes.as_slice());
+                state.record_audit(
+                    "attachment_open",
+                    actor,
+                    &format!("item={item_id}, file={}", meta.filename),
+                );
+                RpcResponse::ok(id, AttachmentPayload { meta, data_b64 })
+            }
+            Err(e) => RpcResponse::err(id, e),
+        },
+        Method::DeleteAttachment {
+            item_id,
+            attachment_id,
+        } => match state.remove_attachment(&item_id, &attachment_id) {
+            Ok(deleted) => {
+                if deleted {
+                    state.record_audit(
+                        "attachment_delete",
+                        actor,
+                        &format!("item={item_id}, att={attachment_id}"),
+                    );
+                }
+                RpcResponse::ok(id, serde_json::json!({ "deleted": deleted }))
+            }
+            Err(e) => RpcResponse::err(id, e),
+        },
+
+        // ── Built-in SSH Agent ──
+        Method::SshAgentStatus => RpcResponse::ok(id, ssh_agent::status(state)),
+        Method::InstallSshConfig => match ssh_agent::install_ssh_config(&state.home) {
+            Ok(path) => {
+                state.record_audit("ssh_config_install", actor, &path);
+                RpcResponse::ok(id, serde_json::json!({ "path": path, "installed": true }))
+            }
+            Err(e) => RpcResponse::err(id, e),
+        },
+
+        // ── Companion Device Pairing (iOS / iPadOS) ──
+        Method::PairingPayload => match state.pairing_bundle() {
+            Ok(bundle) => {
+                state.record_audit("pairing_exported", actor, "companion pairing bundle generated");
+                RpcResponse::ok(id, bundle)
+            }
+            Err(e) => RpcResponse::err(id, e),
+        },
 
         // ── Flux Browser Bridge ──
         Method::FluxBridgeStatus => RpcResponse::ok(id, flux_bridge::bridge_status(state)),

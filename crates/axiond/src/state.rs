@@ -91,6 +91,12 @@ pub struct MetaConfig {
     pub flux_auto_sync: bool,
     #[serde(default)]
     pub icloud_mirror: bool,
+    #[serde(default = "default_true")]
+    pub ssh_agent_enabled: bool,
+    #[serde(default = "default_true")]
+    pub ssh_agent_touchid: bool,
+    #[serde(default)]
+    pub ssh_agent_grace_seconds: u64,
     #[serde(default)]
     pub device_name: String,
     #[serde(default)]
@@ -118,6 +124,9 @@ impl Default for MetaConfig {
             clipboard_clear_seconds: default_clipboard_clear(),
             flux_auto_sync: true,
             icloud_mirror: false,
+            ssh_agent_enabled: true,
+            ssh_agent_touchid: true,
+            ssh_agent_grace_seconds: 0,
             device_name: host_short_name(),
             vault_id: String::new(),
         }
@@ -340,6 +349,9 @@ impl DaemonState {
             clipboard_clear_seconds: meta.clipboard_clear_seconds,
             flux_auto_sync: meta.flux_auto_sync,
             icloud_mirror: meta.icloud_mirror,
+            ssh_agent_enabled: meta.ssh_agent_enabled,
+            ssh_agent_touchid: meta.ssh_agent_touchid,
+            ssh_agent_grace_seconds: meta.ssh_agent_grace_seconds,
             digest,
         }
     }
@@ -790,6 +802,77 @@ impl DaemonState {
     pub fn save_peer(&self) -> Result<(), String> {
         let p = self.peer.read().clone();
         write_peer(&self.home, &p)
+    }
+
+    pub fn add_attachment(
+        &self,
+        item_id: &str,
+        filename: String,
+        mime_type: String,
+        raw_bytes: &[u8],
+    ) -> Result<axion_vault::AttachmentMeta, String> {
+        let meta = {
+            let mut guard = self.open.write();
+            let u = guard.as_mut().ok_or("Vault is locked")?;
+            let dk = *u.dk.as_bytes();
+            u.vault
+                .add_attachment(&dk, item_id, filename, mime_type, raw_bytes)
+                .map_err(|e| e.to_string())?
+        };
+        self.touch();
+        self.invalidate_cache();
+        self.persist()?;
+        self.dirty_gen.fetch_add(1, Ordering::Relaxed);
+        Ok(meta)
+    }
+
+    pub fn open_attachment(
+        &self,
+        item_id: &str,
+        attachment_id: &str,
+    ) -> Result<(axion_vault::AttachmentMeta, Zeroizing<Vec<u8>>), String> {
+        let guard = self.open.read();
+        let u = guard.as_ref().ok_or("Vault is locked")?;
+        self.touch();
+        u.vault
+            .open_attachment(u.dk.as_bytes(), item_id, attachment_id)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn remove_attachment(&self, item_id: &str, attachment_id: &str) -> Result<bool, String> {
+        self.write_open(|v| v.remove_attachment(item_id, attachment_id))
+    }
+
+    pub fn pairing_bundle(&self) -> Result<axion_proto::PairingBundle, String> {
+        let (vault_id, vault_key_hex) = {
+            let guard = self.open.read();
+            let u = guard.as_ref().ok_or("Vault must be unlocked to pair a device")?;
+            (u.vault.vault_id.clone(), encode_hex(u.dk.as_bytes()))
+        };
+        let meta = self.meta.read().clone();
+        let peer = self.peer.read().clone();
+        let peer_url = peer
+            .listen_addr
+            .as_deref()
+            .filter(|a| !a.trim().is_empty())
+            .map(|a| {
+                if a.starts_with("http://") || a.starts_with("https://") {
+                    a.to_string()
+                } else {
+                    format!("http://{a}")
+                }
+            })
+            .or(peer.peer_url);
+
+        Ok(axion_proto::PairingBundle {
+            version: 1,
+            vault_id,
+            device_name: meta.device_name,
+            peer_url,
+            sync_token: peer.sync_token,
+            vault_key_hex,
+            icloud_mirror: meta.icloud_mirror,
+        })
     }
 }
 

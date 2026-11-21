@@ -116,6 +116,7 @@ pub fn vault_item_from_flux(c: FluxCredential) -> VaultItem {
         favorite: false,
         pinned: false,
         custom_fields: vec![],
+        attachments: vec![],
         created_ms: created,
         updated_ms: now,
         last_used_ms: 0,

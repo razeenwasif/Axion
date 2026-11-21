@@ -1,10 +1,12 @@
 import AppKit
 import AxionKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DetailPane: View {
     @Environment(AppModel.self) private var model
     @State private var revealedFields: Set<String> = []
+    @State private var dropTargeted = false
 
     var body: some View {
         Group {
@@ -22,6 +24,8 @@ struct DetailPane: View {
                         if !item.customFields.isEmpty {
                             customFieldsSection(item)
                         }
+
+                        attachmentsSection(item)
 
                         if !item.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             notesSection(item)
@@ -627,6 +631,122 @@ struct DetailPane: View {
             }
             .well(radius: 13)
         }
+    }
+
+    private func attachmentsSection(_ item: VaultItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SectionLabel("Encrypted Attachments (\(item.attachments.count))")
+                Spacer()
+                if !item.isTrashed {
+                    Button {
+                        let panel = NSOpenPanel()
+                        panel.allowsMultipleSelection = true
+                        panel.canChooseDirectories = false
+                        panel.canChooseFiles = true
+                        if panel.runModal() == .OK {
+                            let urls = panel.urls
+                            Task {
+                                for u in urls {
+                                    await model.attachFile(to: item.id, url: u)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Attach File", systemImage: "paperclip")
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .secondary, height: 24))
+                }
+            }
+
+            if item.attachments.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.doc")
+                        .font(.system(size: 13))
+                        .foregroundStyle(dropTargeted ? A.accent : A.faint)
+                    Text(dropTargeted ? "Drop file to encrypt inside AXIONDB2" : "Drop files here (PDFs, recovery kits, certificates) — AES-256-GCM encrypted & synced")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(dropTargeted ? A.accent : A.faint)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            dropTargeted ? A.accent : A.hairline,
+                            style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+                        )
+                )
+            } else {
+                VStack(spacing: 1) {
+                    ForEach(Array(item.attachments.enumerated()), id: \.element.id) { idx, att in
+                        if idx > 0 { Divider().overlay(A.hairline) }
+                        HStack(spacing: 10) {
+                            Image(systemName: attachmentIcon(att.mimeType))
+                                .font(.system(size: 14))
+                                .foregroundStyle(A.accent)
+                                .frame(width: 28, height: 28)
+                                .background(A.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(att.filename)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(A.text)
+                                    .lineLimit(1)
+                                Text("\(ByteCountFormatter.string(fromByteCount: Int64(att.sizeBytes), countStyle: .file)) · sha256:\(att.sha256.prefix(10))…")
+                                    .font(A.mono(10.5))
+                                    .foregroundStyle(A.faint)
+                            }
+                            Spacer()
+                            Button {
+                                Task { await model.exportAttachment(itemId: item.id, attachment: att) }
+                            } label: {
+                                Label("Save", systemImage: "arrow.down.circle")
+                            }
+                            .buttonStyle(PillButtonStyle(kind: .secondary, height: 24))
+
+                            if !item.isTrashed {
+                                Button {
+                                    Task { await model.deleteAttachment(itemId: item.id, attachment: att) }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(A.danger)
+                                        .frame(width: 24, height: 24)
+                                        .background(A.danger.opacity(0.12), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("Delete attachment")
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                    }
+                }
+                .well(radius: 13)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            guard !item.isTrashed else { return false }
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in
+                        await model.attachFile(to: item.id, url: url)
+                    }
+                }
+            }
+            return true
+        }
+    }
+
+    private func attachmentIcon(_ mime: String) -> String {
+        if mime.contains("pdf") { return "doc.richtext.fill" }
+        if mime.hasPrefix("image/") { return "photo.fill" }
+        if mime.contains("pem") || mime.contains("pkcs12") { return "key.viewfinder" }
+        if mime.contains("zip") { return "doc.zipper" }
+        return "lock.doc.fill"
     }
 
     private func notesSection(_ item: VaultItem) -> some View {
