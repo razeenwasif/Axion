@@ -64,7 +64,9 @@ targets:
         NSLocalNetworkUsageDescription: Axion syncs your encrypted vault directly with your Macs over Tailscale.
         UILaunchScreen: {}
         NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
+          # Note: Do NOT combine with NSAllowsLocalNetworking (iOS ignores NSAllowsArbitraryLoads when both are set,
+          # and Tailscale 100.64.0.0/10 CGNAT IPs are not classified as local networking by ATS).
+          # AxionPeerSync enforces Tailscale CGNAT / loopback in code; all payloads are WireGuard + AXIONSY2 E2E encrypted.
           NSAllowsArbitraryLoads: true
     settings:
       base:

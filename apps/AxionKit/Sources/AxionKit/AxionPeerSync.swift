@@ -60,6 +60,19 @@ public enum AxionPeerSync {
         _ = try await signedRequest(baseURL: baseURL, syncToken: syncToken, method: "POST", path: "/v1/envelope", body: envelope)
     }
 
+    private static func isAllowedPeerHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        if lower == "localhost" || lower == "::1" || lower.hasSuffix(".ts.net") || lower.hasSuffix(".local") {
+            return true
+        }
+        let parts = lower.split(separator: ".").compactMap { UInt8($0) }
+        guard parts.count == 4 else { return false }
+        // Loopback 127.0.0.0/8 or Tailscale CGNAT 100.64.0.0/10
+        if parts[0] == 127 { return true }
+        if parts[0] == 100 && (parts[1] & 0b1100_0000) == 64 { return true }
+        return false
+    }
+
     private static func signedRequest(
         baseURL: String,
         syncToken: String,
@@ -68,7 +81,9 @@ public enum AxionPeerSync {
         body: Data
     ) async throws -> Data {
         let cleanBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(cleanBase)\(path)") else {
+        guard let url = URL(string: "\(cleanBase)\(path)"),
+              let host = url.host,
+              isAllowedPeerHost(host) else {
             throw PeerSyncError.invalidURL
         }
         let ts = String(Int64(Date().timeIntervalSince1970))
