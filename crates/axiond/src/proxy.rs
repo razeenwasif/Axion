@@ -98,7 +98,7 @@ pub fn run_remote_proxy(
 
 fn handle_ipc_client(ctx: Arc<ProxyCtx>, stream: UnixStream, actor: String) {
     let _ = stream.set_read_timeout(Some(IPC_IDLE_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(20)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(135)));
 
     let Ok(mut writer) = stream.try_clone() else {
         return;
@@ -152,6 +152,8 @@ fn handle_ipc_client(ctx: Arc<ProxyCtx>, stream: UnixStream, actor: String) {
 
 fn rpc_timeout_for(method: &Method) -> Duration {
     match method {
+        Method::AiChat { .. } => Duration::from_secs(125),
+        Method::AiStatus => Duration::from_secs(10),
         Method::Unlock { .. }
         | Method::SetMasterPassword { .. }
         | Method::DisableMasterPassword { .. }

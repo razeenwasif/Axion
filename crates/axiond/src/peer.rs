@@ -95,7 +95,7 @@ fn unix_secs() -> u64 {
 }
 
 /// Only allow Tailscale CGNAT (`100.64.0.0/10`) or loopback (`127.0.0.0/8`, `::1`).
-fn is_allowed_peer_ip(ip: IpAddr) -> bool {
+pub(crate) fn is_allowed_peer_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             if v4.is_loopback() {
@@ -307,6 +307,7 @@ fn handle_http_conn(state: Arc<DaemonState>, guard: Arc<PeerGuard>, mut stream: 
         },
         ("POST", "/v1/rpc") => match serde_json::from_slice::<RpcRequest>(&body) {
             Ok(req) => {
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(130)));
                 let remote_actor = if actor_hdr.is_empty() {
                     format!("remote:{ip}")
                 } else {

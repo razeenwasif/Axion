@@ -22,11 +22,13 @@ import Darwin
 /// and strict owner/permission verification on `~/.axion/axiond.sock`.
 private actor SocketPool {
     private let path: String
+    private let rcvTimeoutSec: Int
     private var fd: Int32 = -1
     private var nextID: UInt64 = 1
 
-    init(path: String) {
+    init(path: String, rcvTimeoutSec: Int = 12) {
         self.path = path
+        self.rcvTimeoutSec = rcvTimeoutSec
     }
 
     deinit {
@@ -82,9 +84,10 @@ private actor SocketPool {
         // Prevent SIGPIPE crashes if daemon restarts mid-write.
         var noSigPipe: Int32 = 1
         setsockopt(newFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        var timeout = timeval(tv_sec: 12, tv_usec: 0)
+        var timeout = timeval(tv_sec: rcvTimeoutSec, tv_usec: 0)
         setsockopt(newFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(newFD, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var sndTimeout = timeval(tv_sec: 15, tv_usec: 0)
+        setsockopt(newFD, SOL_SOCKET, SO_SNDTIMEO, &sndTimeout, socklen_t(MemoryLayout<timeval>.size))
 
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
@@ -151,6 +154,7 @@ private actor SocketPool {
 public final class AxionClient: Sendable {
     public let socketPath: String
     private let pool: SocketPool
+    private let aiPool: SocketPool
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
@@ -165,7 +169,8 @@ public final class AxionClient: Sendable {
             resolved = "\(home)/.axion/axiond.sock"
         }
         self.socketPath = resolved
-        self.pool = SocketPool(path: resolved)
+        self.pool = SocketPool(path: resolved, rcvTimeoutSec: 12)
+        self.aiPool = SocketPool(path: resolved, rcvTimeoutSec: 130)
         self.encoder = JSONEncoder()
         self.decoder = JSONDecoder()
     }
@@ -184,6 +189,17 @@ public final class AxionClient: Sendable {
     private func call<P: Encodable, R: Decodable>(_ method: String, params: P) async throws -> R {
         let encoded = try encoder.encode(params)
         let data = try await pool.exchange(method: method, paramsData: encoded)
+        return try unwrapReply(data)
+    }
+
+    private func callAI<R: Decodable>(_ method: String) async throws -> R {
+        let data = try await aiPool.exchange(method: method, paramsData: nil)
+        return try unwrapReply(data)
+    }
+
+    private func callAI<P: Encodable, R: Decodable>(_ method: String, params: P) async throws -> R {
+        let encoded = try encoder.encode(params)
+        let data = try await aiPool.exchange(method: method, paramsData: encoded)
         return try unwrapReply(data)
     }
 
@@ -437,6 +453,82 @@ public final class AxionClient: Sendable {
 
     public func pairingPayload() async throws -> PairingBundle {
         try await call("pairing_payload")
+    }
+
+    // MARK: - Local AI Assistant (Gemma 4 + Zero-Secret Capabilities)
+
+    public func aiStatus() async throws -> AiStatusInfo {
+        try await callAI("ai_status")
+    }
+
+    public func aiConfigure(
+        endpoint: String? = nil,
+        model: String? = nil,
+        enabled: Bool? = nil,
+        includeNotes: Bool? = nil,
+        thinkEnabled: Bool? = nil
+    ) async throws -> AiStatusInfo {
+        struct P: Encodable {
+            let endpoint: String?
+            let model: String?
+            let enabled: Bool?
+            let include_notes: Bool?
+            let think_enabled: Bool?
+        }
+        return try await callAI("ai_configure", params: P(
+            endpoint: endpoint,
+            model: model,
+            enabled: enabled,
+            include_notes: includeNotes,
+            think_enabled: thinkEnabled
+        ))
+    }
+
+    public func aiCapabilities() async throws -> AiCapabilityCatalog {
+        try await callAI("ai_capabilities")
+    }
+
+    public func aiReadResource(uri: String) async throws -> AiResourceContent {
+        struct P: Encodable { let uri: String }
+        return try await callAI("ai_read_resource", params: P(uri: uri))
+    }
+
+    public func aiChat(
+        messages: [AiChatMessage],
+        model: String? = nil,
+        promptId: String? = nil,
+        promptArgs: [String: String]? = nil,
+        resourceUris: [String] = [],
+        think: Bool? = nil
+    ) async throws -> AiChatResponse {
+        struct P: Encodable {
+            let messages: [AiChatMessage]
+            let model: String?
+            let prompt_id: String?
+            let prompt_args: [String: String]?
+            let resource_uris: [String]
+            let think: Bool?
+        }
+        return try await callAI("ai_chat", params: P(
+            messages: messages,
+            model: model,
+            prompt_id: promptId,
+            prompt_args: promptArgs,
+            resource_uris: resourceUris,
+            think: think
+        ))
+    }
+
+    public func aiListPendingActions() async throws -> [AiProposedAction] {
+        try await callAI("ai_list_pending_actions")
+    }
+
+    public func aiResolveAction(actionId: String, approve: Bool) async throws -> AiActionOutcome {
+        struct P: Encodable {
+            let action_id: String
+            let approve: Bool
+        }
+        return try await callAI("ai_resolve_action", params: P(action_id: actionId, approve: approve))
     }
 }
 

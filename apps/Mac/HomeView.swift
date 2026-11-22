@@ -196,6 +196,14 @@ struct HomeView: View {
                     Label("Pair iPhone", systemImage: "qrcode")
                 }
                 .buttonStyle(PillButtonStyle(kind: .secondary, height: 30))
+
+                Button {
+                    model.destination = .assistant
+                    Task { await model.loadAi() }
+                } label: {
+                    Label("Axion AI · Gemma 4", systemImage: "cpu.fill")
+                }
+                .buttonStyle(PillButtonStyle(kind: .secondary, height: 30))
             }
         }
         .padding(20)

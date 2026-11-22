@@ -79,6 +79,11 @@ struct AxionMacApp: App {
                     model.destination = .generator
                 }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Axion AI Assistant") {
+                    model.destination = .assistant
+                    Task { await model.loadAi() }
+                }
+                .keyboardShortcut("i")
                 Button("Sync & Flux Bridge") {
                     model.destination = .syncAndFlux
                 }

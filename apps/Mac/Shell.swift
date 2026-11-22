@@ -35,6 +35,9 @@ struct RootView: View {
                         case .generator:
                             GeneratorView()
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        case .assistant:
+                            AssistantView()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         case .syncAndFlux:
                             SyncFluxView()
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -336,6 +339,10 @@ struct Sidebar: View {
                 }
                 NavRow(title: "Generator", icon: "sparkles", tint: A.accent, count: nil, selected: model.destination == .generator) {
                     model.destination = .generator
+                }
+                NavRow(title: "Axion AI", icon: "cpu.fill", tint: A.info, count: model.aiPendingActions.isEmpty ? nil : model.aiPendingActions.count, selected: model.destination == .assistant) {
+                    model.destination = .assistant
+                    Task { await model.loadAi() }
                 }
                 NavRow(title: "Sync & Flux", icon: "arrow.triangle.2.circlepath", tint: A.violet, count: nil, selected: model.destination == .syncAndFlux) {
                     model.destination = .syncAndFlux
@@ -641,6 +648,34 @@ struct CommandPaletteView: View {
 
             ScrollView {
                 VStack(spacing: 3) {
+                    if q.isEmpty || "axion ai gemma assistant security audit".contains(q) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "cpu.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(A.info)
+                                .frame(width: 28, height: 28)
+                                .background(A.info.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Open Axion AI Assistant")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(A.text)
+                                Text("Gemma 4 over Tailscale · Zero-secret tools & playbooks (⌘I)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(A.muted)
+                            }
+                            Spacer()
+                            Button("Open") {
+                                model.paletteOpen = false
+                                model.destination = .assistant
+                                Task { await model.loadAi() }
+                            }
+                            .buttonStyle(PillButtonStyle(kind: .secondary, height: 24))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(A.info.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+
                     ForEach(Array(matches)) { item in
                         HStack(spacing: 10) {
                             ItemBadgeIcon(kind: item.kind, title: item.title, size: 28)

@@ -5,8 +5,10 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
 use axion_proto::{
-    AttachmentPayload, AuditLogReport, FluxBridgeStatus, FluxSyncResult, ItemSummary, Method,
-    RpcRequest, RpcResponse, SecurityPosture, SshAgentInfo, SyncResult, SyncStatus, VaultStatus,
+    AiActionOutcome, AiCapabilityCatalog, AiChatMessage, AiChatResponse, AiProposedAction,
+    AiResourceContent, AiStatusInfo, AttachmentPayload, AuditLogReport, FluxBridgeStatus,
+    FluxSyncResult, ItemSummary, Method, RpcRequest, RpcResponse, SecurityPosture, SshAgentInfo,
+    SyncResult, SyncStatus, VaultStatus,
 };
 use axion_vault::generator::{GeneratedSecret, PassphraseOptions, PasswordOptions};
 use axion_vault::health::HealthReport;
@@ -33,6 +35,7 @@ fn call<T: serde::de::DeserializeOwned>(method: Method) -> Result<T, String> {
     let sock = socket_path();
     let mut stream = UnixStream::connect(&sock)
         .map_err(|e| format!("cannot connect to {} ({e}) — is axiond running?", sock.display()))?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(135)));
     let req = RpcRequest { id: 1, method };
     let mut line = serde_json::to_string(&req).map_err(|e| e.to_string())?;
     line.push('\n');
@@ -278,6 +281,7 @@ fn main() {
             }
         }
         "attach" => run_attach(&args),
+        "ai" => run_ai(&args),
         other => Err(format!("unknown command '{other}' (run `axion --help`)")),
     };
 
@@ -417,6 +421,223 @@ fn guess_mime(filename: &str) -> &'static str {
     }
 }
 
+fn run_ai(args: &[String]) -> Result<(), String> {
+    let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
+    match sub {
+        "status" => {
+            let st: AiStatusInfo = call(Method::AiStatus)?;
+            println!("Axion AI Assistant");
+            println!("  Enabled:   {}", st.enabled);
+            println!("  Endpoint:  {} (tailscale_only={})", st.endpoint, st.boundary.tailscale_only);
+            println!(
+                "  Status:    {}",
+                if st.online {
+                    format!(
+                        "online ({}ms)",
+                        st.latency_ms.map(|m| m.to_string()).unwrap_or_else(|| "?".into())
+                    )
+                } else {
+                    format!("offline ({})", st.error.as_deref().unwrap_or("unreachable"))
+                }
+            );
+            println!("  Model:     {} (think={})", st.default_model, st.think_enabled);
+            println!(
+                "  Models:    {}",
+                if st.available_models.is_empty() {
+                    "(none)".into()
+                } else {
+                    st.available_models.join(", ")
+                }
+            );
+            println!(
+                "  Boundary:  secrets_redacted={}, tailscale_only={}, mutations_require_approval={}, include_notes={}, max_tool_rounds={}",
+                st.boundary.secrets_redacted,
+                st.boundary.tailscale_only,
+                st.boundary.mutations_require_approval,
+                st.boundary.include_notes,
+                st.boundary.max_tool_rounds
+            );
+            println!(
+                "  Catalog:   {} tools, {} resources, {} prompts",
+                st.tool_count, st.resource_count, st.prompt_count
+            );
+            Ok(())
+        }
+        "capabilities" | "caps" => {
+            let cat: AiCapabilityCatalog = call(Method::AiCapabilities)?;
+            println!("Tools ({}):", cat.tools.len());
+            for t in &cat.tools {
+                let tag = if t.requires_approval { "approval" } else { "read-only" };
+                println!("  • {:<26} [{}] {}", t.name, tag, t.description);
+            }
+            println!("\nResources ({}):", cat.resources.len());
+            for r in &cat.resources {
+                println!("  • {:<26} {}", r.uri, r.description);
+            }
+            println!("\nPrompt Playbooks ({}):", cat.prompts.len());
+            for p in &cat.prompts {
+                println!("  • {:<20} {} — {}", p.id, p.title, p.description);
+            }
+            Ok(())
+        }
+        "resource" | "res" => {
+            let uri = args
+                .get(2)
+                .ok_or("usage: axion ai resource <axion://uri>")?
+                .to_string();
+            let content: AiResourceContent = call(Method::AiReadResource { uri })?;
+            println!("{}", content.text);
+            Ok(())
+        }
+        "ask" => {
+            let mut model: Option<String> = None;
+            let mut prompt_id: Option<String> = None;
+            let mut resource_uris: Vec<String> = Vec::new();
+            let mut think: Option<bool> = None;
+            let mut prompt_parts: Vec<String> = Vec::new();
+
+            let mut i = 2usize;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--model" | "-m" => {
+                        model = args.get(i + 1).cloned();
+                        i += 2;
+                    }
+                    "--prompt" | "-p" => {
+                        prompt_id = args.get(i + 1).cloned();
+                        i += 2;
+                    }
+                    "--resource" | "-r" => {
+                        if let Some(u) = args.get(i + 1) {
+                            resource_uris.push(u.clone());
+                        }
+                        i += 2;
+                    }
+                    "--think" => {
+                        think = Some(true);
+                        i += 1;
+                    }
+                    other => {
+                        prompt_parts.push(other.to_string());
+                        i += 1;
+                    }
+                }
+            }
+            let text = prompt_parts.join(" ").trim().to_string();
+            if text.is_empty() && prompt_id.is_none() {
+                return Err("usage: axion ai ask <question...> [--prompt <id>] [--resource <uri>] [--model <name>] [--think]".into());
+            }
+            let messages = if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![AiChatMessage {
+                    role: "user".into(),
+                    content: text,
+                }]
+            };
+            let resp: AiChatResponse = call(Method::AiChat {
+                messages,
+                model,
+                prompt_id,
+                prompt_args: None,
+                resource_uris,
+                think,
+            })?;
+            println!("[{} · {}ms · {} tool calls]", resp.model, resp.latency_ms, resp.tool_trace.len());
+            for t in &resp.tool_trace {
+                println!(
+                    "  -> {} ({}ms): {}",
+                    t.tool,
+                    t.elapsed_ms,
+                    t.summary
+                );
+            }
+            println!("\n{}", resp.reply);
+            if !resp.proposed_actions.is_empty() {
+                println!("\nPending Actions Requiring Approval:");
+                for a in &resp.proposed_actions {
+                    println!("  [{}] {} — {} (approve via `axion ai approve {}`)", a.id, a.title, a.reason, a.id);
+                }
+            }
+            Ok(())
+        }
+        "actions" => {
+            let list: Vec<AiProposedAction> = call(Method::AiListPendingActions)?;
+            if list.is_empty() {
+                println!("No pending AI action proposals.");
+            } else {
+                for a in list {
+                    println!("{}  [{}] {} — {}", a.id, a.status, a.title, a.reason);
+                    for c in &a.changes {
+                        println!("    - {c}");
+                    }
+                }
+            }
+            Ok(())
+        }
+        "approve" | "reject" => {
+            let approve = sub == "approve";
+            let action_id = args
+                .get(2)
+                .ok_or_else(|| format!("usage: axion ai {sub} <action_id>"))?
+                .to_string();
+            let out: AiActionOutcome = call(Method::AiResolveAction { action_id, approve })?;
+            println!("{}: {}", out.status, out.message);
+            Ok(())
+        }
+        "config" => {
+            let mut endpoint: Option<String> = None;
+            let mut model: Option<String> = None;
+            let mut enabled: Option<bool> = None;
+            let mut include_notes: Option<bool> = None;
+            let mut think_enabled: Option<bool> = None;
+            let mut i = 2usize;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--endpoint" => {
+                        endpoint = args.get(i + 1).cloned();
+                        i += 2;
+                    }
+                    "--model" => {
+                        model = args.get(i + 1).cloned();
+                        i += 2;
+                    }
+                    "--enabled" => {
+                        enabled = args.get(i + 1).and_then(|s| s.parse().ok());
+                        i += 2;
+                    }
+                    "--include-notes" => {
+                        include_notes = args.get(i + 1).and_then(|s| s.parse().ok());
+                        i += 2;
+                    }
+                    "--think" => {
+                        think_enabled = args.get(i + 1).and_then(|s| s.parse().ok());
+                        i += 2;
+                    }
+                    other => {
+                        return Err(format!("unknown config flag '{other}'"));
+                    }
+                }
+            }
+            let st: AiStatusInfo = call(Method::AiConfigure {
+                endpoint,
+                model,
+                enabled,
+                include_notes,
+                think_enabled,
+            })?;
+            println!(
+                "AI config saved: endpoint={}, model={}, online={}, include_notes={}, think={}",
+                st.endpoint, st.default_model, st.online, st.boundary.include_notes, st.think_enabled
+            );
+            Ok(())
+        }
+        other => Err(format!(
+            "unknown ai subcommand '{other}' (use status|capabilities|resource|ask|actions|approve|reject|config)"
+        )),
+    }
+}
+
 fn print_help() {
     println!(
         "axion — Axion Sensitive Info Vault CLI\n\n\
@@ -428,6 +649,7 @@ fn print_help() {
            gen [-l N | -p]    Generate password or memorable passphrase\n  \
            health             Run vault security audit\n  \
            sync               Trigger immediate peer + iCloud sync\n  \
+           ai <subcommand>    Local Gemma 4 AI assistant (status|capabilities|resource|ask|actions|approve|reject|config)\n  \
            attach <add|list|get|rm>  Manage encrypted document attachments\n  \
            ssh-agent <status|env|install-config>  Built-in SSH agent controls\n  \
            security           Show security posture & audit chain health\n  \

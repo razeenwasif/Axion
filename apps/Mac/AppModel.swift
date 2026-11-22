@@ -13,7 +13,45 @@ enum NavDestination: Hashable {
     case trash
     case health
     case generator
+    case assistant
     case syncAndFlux
+}
+
+struct AssistantChatTurn: Identifiable, Hashable {
+    let id: UUID
+    let role: String // "user" | "assistant"
+    var content: String
+    var model: String?
+    var latencyMs: UInt64?
+    var thinking: String?
+    var toolTrace: [AiToolTraceEntry]
+    var proposedActions: [AiProposedAction]
+    var attachedResources: [String]
+    var isError: Bool
+
+    init(
+        id: UUID = UUID(),
+        role: String,
+        content: String,
+        model: String? = nil,
+        latencyMs: UInt64? = nil,
+        thinking: String? = nil,
+        toolTrace: [AiToolTraceEntry] = [],
+        proposedActions: [AiProposedAction] = [],
+        attachedResources: [String] = [],
+        isError: Bool = false
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.model = model
+        self.latencyMs = latencyMs
+        self.thinking = thinking
+        self.toolTrace = toolTrace
+        self.proposedActions = proposedActions
+        self.attachedResources = attachedResources
+        self.isError = isError
+    }
 }
 
 enum SortOrder: String, CaseIterable {
@@ -85,6 +123,17 @@ final class AppModel {
     var toastMessage: String?
     var toastIsError = false
     var isSyncing = false
+
+    // AI Assistant (Gemma 4 on Amaterasu Tailscale + Zero-Secret Capabilities)
+    var aiStatus: AiStatusInfo?
+    var aiCapabilities: AiCapabilityCatalog?
+    var aiMessages: [AssistantChatTurn] = []
+    var aiPendingActions: [AiProposedAction] = []
+    var aiAttachedResources: [String] = []
+    var aiSelectedModel: String = "gemma4:12b-it-qat"
+    var aiIsGenerating = false
+    var aiThinkEnabled = false
+    var aiResourcePreview: AiResourceContent?
 
     private var toastTask: Task<Void, Never>?
     private var clipboardTask: Task<Void, Never>?
@@ -165,7 +214,7 @@ final class AppModel {
             list = activeItems.filter { $0.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
         case .trash:
             list = trashedItems
-        case .home, .health, .generator, .syncAndFlux:
+        case .home, .health, .generator, .assistant, .syncAndFlux:
             list = activeItems
         }
 
@@ -777,6 +826,169 @@ final class AppModel {
 
     func loadHealth() async {
         healthReport = try? await client.healthAudit()
+    }
+
+    // MARK: - Local AI Assistant (Gemma 4 + Zero-Secret Capabilities)
+
+    func loadAi() async {
+        async let stReq = client.aiStatus()
+        async let capReq = client.aiCapabilities()
+        async let actReq = client.aiListPendingActions()
+
+        if let st = try? await stReq {
+            aiStatus = st
+            if !st.defaultModel.isEmpty {
+                aiSelectedModel = st.defaultModel
+            }
+            aiThinkEnabled = st.thinkEnabled
+        }
+        if let cap = try? await capReq {
+            aiCapabilities = cap
+        }
+        if let pending = try? await actReq {
+            aiPendingActions = pending
+        }
+    }
+
+    func toggleAiResourceAttachment(_ uri: String) {
+        if let idx = aiAttachedResources.firstIndex(of: uri) {
+            aiAttachedResources.remove(at: idx)
+        } else {
+            aiAttachedResources.append(uri)
+        }
+    }
+
+    func clearAiChat() {
+        aiMessages.removeAll()
+        aiAttachedResources.removeAll()
+        aiResourcePreview = nil
+    }
+
+    func previewAiResource(uri: String) async {
+        do {
+            aiResourcePreview = try await client.aiReadResource(uri: uri)
+        } catch {
+            toast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func updateAiConfig(
+        endpoint: String? = nil,
+        model: String? = nil,
+        enabled: Bool? = nil,
+        includeNotes: Bool? = nil,
+        thinkEnabled: Bool? = nil
+    ) async {
+        do {
+            let st = try await client.aiConfigure(
+                endpoint: endpoint,
+                model: model,
+                enabled: enabled,
+                includeNotes: includeNotes,
+                thinkEnabled: thinkEnabled
+            )
+            aiStatus = st
+            aiSelectedModel = st.defaultModel
+            aiThinkEnabled = st.thinkEnabled
+            toast(st.online ? "Gemma 4 connected (\(st.defaultModel))" : "Saved AI settings")
+        } catch {
+            toast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func sendAiMessage(_ text: String, promptId: String? = nil, promptArgs: [String: String]? = nil) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (!trimmed.isEmpty || promptId != nil), !aiIsGenerating else { return }
+
+        let resources = aiAttachedResources
+        let displayPromptTitle = promptId.flatMap { pid in
+            aiCapabilities?.prompts.first(where: { $0.id == pid })?.title
+        }
+        let visibleUserText = if !trimmed.isEmpty {
+            trimmed
+        } else {
+            "Run Playbook: \(displayPromptTitle ?? (promptId ?? "Assistant"))"
+        }
+
+        aiMessages.append(AssistantChatTurn(
+            role: "user",
+            content: visibleUserText,
+            attachedResources: resources
+        ))
+
+        let wireHistory: [AiChatMessage] = aiMessages.compactMap { turn in
+            guard !turn.isError else { return nil }
+            let role = turn.role == "assistant" ? "assistant" : "user"
+            return AiChatMessage(role: role, content: turn.content)
+        }
+
+        // Avoid sending the synthetic playbook banner inside messages when promptId carries it.
+        let historyToSend = (promptId != nil && trimmed.isEmpty) ? Array(wireHistory.dropLast()) : wireHistory
+
+        aiIsGenerating = true
+        defer { aiIsGenerating = false }
+
+        do {
+            let resp = try await client.aiChat(
+                messages: historyToSend,
+                model: aiSelectedModel,
+                promptId: promptId,
+                promptArgs: promptArgs,
+                resourceUris: resources,
+                think: aiThinkEnabled
+            )
+            aiAttachedResources.removeAll()
+            aiMessages.append(AssistantChatTurn(
+                role: "assistant",
+                content: resp.reply,
+                model: resp.model,
+                latencyMs: resp.latencyMs,
+                thinking: resp.thinking,
+                toolTrace: resp.toolTrace,
+                proposedActions: resp.proposedActions,
+                attachedResources: resp.attachedResources
+            ))
+            if let pending = try? await client.aiListPendingActions() {
+                aiPendingActions = pending
+            }
+        } catch {
+            aiMessages.append(AssistantChatTurn(
+                role: "assistant",
+                content: error.localizedDescription,
+                isError: true
+            ))
+            toast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func runAiPrompt(_ prompt: AiPromptDescriptor, customArgs: [String: String]? = nil) async {
+        for uri in prompt.suggestedResources where !aiAttachedResources.contains(uri) {
+            aiAttachedResources.append(uri)
+        }
+        await sendAiMessage("", promptId: prompt.id, promptArgs: customArgs)
+    }
+
+    func resolveAiAction(id: String, approve: Bool) async {
+        do {
+            let outcome = try await client.aiResolveAction(actionId: id, approve: approve)
+            for idx in aiMessages.indices {
+                for aIdx in aiMessages[idx].proposedActions.indices where aiMessages[idx].proposedActions[aIdx].id == id {
+                    aiMessages[idx].proposedActions[aIdx].status = outcome.status
+                }
+            }
+            if let pending = try? await client.aiListPendingActions() {
+                aiPendingActions = pending
+            } else {
+                aiPendingActions.removeAll { $0.id == id }
+            }
+            toast(outcome.message)
+            if outcome.approved {
+                await refreshAll()
+                await loadHealth()
+            }
+        } catch {
+            toast(error.localizedDescription, isError: true)
+        }
     }
 
     // MARK: - Secure Clipboard with Auto-Clear & Lock Wipe

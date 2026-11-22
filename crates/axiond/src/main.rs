@@ -1,5 +1,6 @@
 //! `axiond` — Axion hardened encrypted vault daemon.
 
+mod ai;
 mod audit;
 mod flux_bridge;
 mod ipc;

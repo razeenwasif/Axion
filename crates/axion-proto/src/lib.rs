@@ -11,6 +11,7 @@ use axion_vault::sync::MergeStats;
 use axion_vault::totp::TotpCode;
 use axion_vault::{AttachmentMeta, HostMatch, ItemKind, VaultItem};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -186,6 +187,44 @@ pub enum Method {
     },
     FluxSyncMerge {
         entries: Vec<FluxCredential>,
+    },
+
+    // Local AI Assistant (Gemma 4 on Tailscale + Zero-Secret MCP Capabilities)
+    AiStatus,
+    AiConfigure {
+        #[serde(default)]
+        endpoint: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        enabled: Option<bool>,
+        #[serde(default)]
+        include_notes: Option<bool>,
+        #[serde(default)]
+        think_enabled: Option<bool>,
+    },
+    AiCapabilities,
+    AiReadResource {
+        uri: String,
+    },
+    AiChat {
+        #[serde(default)]
+        messages: Vec<AiChatMessage>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        prompt_id: Option<String>,
+        #[serde(default)]
+        prompt_args: Option<HashMap<String, String>>,
+        #[serde(default)]
+        resource_uris: Vec<String>,
+        #[serde(default)]
+        think: Option<bool>,
+    },
+    AiListPendingActions,
+    AiResolveAction {
+        action_id: String,
+        approve: bool,
     },
 }
 
@@ -492,3 +531,135 @@ impl std::fmt::Debug for PairingBundle {
 pub type HealthAuditResponse = HealthReport;
 pub type GeneratorResponse = GeneratedSecret;
 pub type MatchKind = HostMatch;
+
+// ─── Local AI Assistant (Gemma 4 + Zero-Secret Capabilities) ─────────────────
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiBoundaryPolicy {
+    pub secrets_redacted: bool,
+    pub tailscale_only: bool,
+    pub mutations_require_approval: bool,
+    pub include_notes: bool,
+    pub max_tool_rounds: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiStatusInfo {
+    pub enabled: bool,
+    pub endpoint: String,
+    pub default_model: String,
+    pub online: bool,
+    pub latency_ms: Option<u64>,
+    pub available_models: Vec<String>,
+    pub error: Option<String>,
+    pub boundary: AiBoundaryPolicy,
+    pub think_enabled: bool,
+    pub tool_count: usize,
+    pub resource_count: usize,
+    pub prompt_count: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiToolDescriptor {
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    pub category: String,
+    pub read_only: bool,
+    pub requires_approval: bool,
+    pub parameters_schema: serde_json::Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiResourceDescriptor {
+    pub uri: String,
+    pub name: String,
+    pub description: String,
+    pub mime_type: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiPromptArg {
+    pub name: String,
+    pub description: String,
+    pub required: bool,
+    pub default_value: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiPromptDescriptor {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub icon: String,
+    pub suggested_resources: Vec<String>,
+    pub arguments: Vec<AiPromptArg>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiCapabilityCatalog {
+    pub tools: Vec<AiToolDescriptor>,
+    pub resources: Vec<AiResourceDescriptor>,
+    pub prompts: Vec<AiPromptDescriptor>,
+    pub boundary: AiBoundaryPolicy,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiResourceContent {
+    pub uri: String,
+    pub mime_type: String,
+    pub text: String,
+    pub redacted: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiChatMessage {
+    /// "user" | "assistant"
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiToolTraceEntry {
+    pub tool: String,
+    pub arguments: serde_json::Value,
+    pub ok: bool,
+    pub summary: String,
+    pub elapsed_ms: u64,
+    pub proposed_action_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiProposedAction {
+    pub id: String,
+    pub tool: String,
+    pub title: String,
+    pub summary: String,
+    pub reason: String,
+    pub item_id: String,
+    pub item_title: String,
+    pub changes: Vec<String>,
+    /// "pending" | "applied" | "rejected"
+    pub status: String,
+    pub created_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiActionOutcome {
+    pub action_id: String,
+    pub approved: bool,
+    pub status: String,
+    pub message: String,
+    pub updated_item_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AiChatResponse {
+    pub reply: String,
+    pub thinking: Option<String>,
+    pub model: String,
+    pub latency_ms: u64,
+    pub tool_trace: Vec<AiToolTraceEntry>,
+    pub proposed_actions: Vec<AiProposedAction>,
+    pub attached_resources: Vec<String>,
+}

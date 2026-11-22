@@ -25,6 +25,7 @@ use axion_vault::unix_ms;
 use base64::Engine;
 use zeroize::Zeroizing;
 
+use crate::ai;
 use crate::flux_bridge;
 use crate::peer;
 use crate::ssh_agent;
@@ -133,7 +134,7 @@ fn process_basename(pid: libc::pid_t) -> Option<String> {
 
 fn handle_client(state: Arc<DaemonState>, stream: UnixStream, actor: String) {
     let _ = stream.set_read_timeout(Some(IPC_IDLE_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(135)));
 
     let Ok(mut writer) = stream.try_clone() else {
         return;
@@ -694,6 +695,59 @@ pub(crate) fn dispatch(state: &DaemonState, req: RpcRequest, actor: &str) -> Rpc
                         serde_json::json!({ "imported": imported, "entries": out.entries }),
                     )
                 }
+                Err(e) => RpcResponse::err(id, e),
+            }
+        }
+
+        // ── Local AI Assistant (Gemma 4 + Zero-Secret MCP Capabilities) ──
+        Method::AiStatus => RpcResponse::ok(id, ai::status(state, actor)),
+        Method::AiConfigure {
+            endpoint,
+            model,
+            enabled,
+            include_notes,
+            think_enabled,
+        } => match ai::configure(
+            state,
+            endpoint,
+            model,
+            enabled,
+            include_notes,
+            think_enabled,
+            actor,
+        ) {
+            Ok(info) => RpcResponse::ok(id, info),
+            Err(e) => RpcResponse::err(id, e),
+        },
+        Method::AiCapabilities => RpcResponse::ok(id, ai::capabilities(state)),
+        Method::AiReadResource { uri } => match ai::read_resource(state, &uri, actor) {
+            Ok(content) => RpcResponse::ok(id, content),
+            Err(e) => RpcResponse::err(id, e),
+        },
+        Method::AiChat {
+            messages,
+            model,
+            prompt_id,
+            prompt_args,
+            resource_uris,
+            think,
+        } => match ai::run_chat(
+            state,
+            messages,
+            model,
+            prompt_id,
+            prompt_args,
+            resource_uris,
+            think,
+            actor,
+        ) {
+            Ok(resp) => RpcResponse::ok(id, resp),
+            Err(e) => RpcResponse::err(id, e),
+        },
+        Method::AiListPendingActions => RpcResponse::ok(id, ai::list_pending_actions(state)),
+        Method::AiResolveAction { action_id, approve } => {
+            match ai::resolve_action(state, &action_id, approve, actor) {
+                Ok(outcome) => RpcResponse::ok(id, outcome),
                 Err(e) => RpcResponse::err(id, e),
             }
         }

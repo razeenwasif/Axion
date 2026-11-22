@@ -1066,3 +1066,260 @@ public struct VaultDocument: Codable, Sendable {
         activeItems.filter { if case .login = $0.payload { return true } else { return false } }
     }
 }
+
+// MARK: - Local AI Assistant (Gemma 4 + Zero-Secret Capabilities)
+
+public enum JSONValue: Codable, Sendable, Hashable {
+    case null
+    case bool(Bool)
+    case int(Int64)
+    case double(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() {
+            self = .null
+        } else if let b = try? c.decode(Bool.self) {
+            self = .bool(b)
+        } else if let i = try? c.decode(Int64.self) {
+            self = .int(i)
+        } else if let d = try? c.decode(Double.self) {
+            self = .double(d)
+        } else if let s = try? c.decode(String.self) {
+            self = .string(s)
+        } else if let a = try? c.decode([JSONValue].self) {
+            self = .array(a)
+        } else if let o = try? c.decode([String: JSONValue].self) {
+            self = .object(o)
+        } else {
+            throw DecodingError.dataCorruptedError(in: c, debugDescription: "Unsupported JSON value")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .int(let i): try c.encode(i)
+        case .double(let d): try c.encode(d)
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
+    }
+
+    public var compactString: String {
+        switch self {
+        case .null: return "null"
+        case .bool(let b): return b ? "true" : "false"
+        case .int(let i): return String(i)
+        case .double(let d): return String(d)
+        case .string(let s): return "\"\(s)\""
+        case .array(let a): return "[\(a.map(\.compactString).joined(separator: ", "))]"
+        case .object(let o):
+            let pairs = o.keys.sorted().map { "\($0): \(o[$0]!.compactString)" }
+            return "{\(pairs.joined(separator: ", "))}"
+        }
+    }
+}
+
+public struct AiBoundaryPolicy: Codable, Sendable, Hashable {
+    public let secretsRedacted: Bool
+    public let tailscaleOnly: Bool
+    public let mutationsRequireApproval: Bool
+    public let includeNotes: Bool
+    public let maxToolRounds: UInt32
+
+    enum CodingKeys: String, CodingKey {
+        case secretsRedacted = "secrets_redacted"
+        case tailscaleOnly = "tailscale_only"
+        case mutationsRequireApproval = "mutations_require_approval"
+        case includeNotes = "include_notes"
+        case maxToolRounds = "max_tool_rounds"
+    }
+}
+
+public struct AiStatusInfo: Codable, Sendable, Hashable {
+    public let enabled: Bool
+    public let endpoint: String
+    public let defaultModel: String
+    public let online: Bool
+    public let latencyMs: UInt64?
+    public let availableModels: [String]
+    public let error: String?
+    public let boundary: AiBoundaryPolicy
+    public let thinkEnabled: Bool
+    public let toolCount: Int
+    public let resourceCount: Int
+    public let promptCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, endpoint, online, error, boundary
+        case defaultModel = "default_model"
+        case latencyMs = "latency_ms"
+        case availableModels = "available_models"
+        case thinkEnabled = "think_enabled"
+        case toolCount = "tool_count"
+        case resourceCount = "resource_count"
+        case promptCount = "prompt_count"
+    }
+}
+
+public struct AiToolDescriptor: Codable, Sendable, Identifiable, Hashable {
+    public var id: String { name }
+    public let name: String
+    public let title: String
+    public let description: String
+    public let category: String
+    public let readOnly: Bool
+    public let requiresApproval: Bool
+    public let parametersSchema: JSONValue
+
+    enum CodingKeys: String, CodingKey {
+        case name, title, description, category
+        case readOnly = "read_only"
+        case requiresApproval = "requires_approval"
+        case parametersSchema = "parameters_schema"
+    }
+}
+
+public struct AiResourceDescriptor: Codable, Sendable, Identifiable, Hashable {
+    public var id: String { uri }
+    public let uri: String
+    public let name: String
+    public let description: String
+    public let mimeType: String
+
+    enum CodingKeys: String, CodingKey {
+        case uri, name, description
+        case mimeType = "mime_type"
+    }
+}
+
+public struct AiPromptArg: Codable, Sendable, Identifiable, Hashable {
+    public var id: String { name }
+    public let name: String
+    public let description: String
+    public let required: Bool
+    public let defaultValue: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name, description, required
+        case defaultValue = "default_value"
+    }
+}
+
+public struct AiPromptDescriptor: Codable, Sendable, Identifiable, Hashable {
+    public let id: String
+    public let title: String
+    public let description: String
+    public let icon: String
+    public let suggestedResources: [String]
+    public let arguments: [AiPromptArg]
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, description, icon, arguments
+        case suggestedResources = "suggested_resources"
+    }
+}
+
+public struct AiCapabilityCatalog: Codable, Sendable, Hashable {
+    public let tools: [AiToolDescriptor]
+    public let resources: [AiResourceDescriptor]
+    public let prompts: [AiPromptDescriptor]
+    public let boundary: AiBoundaryPolicy
+}
+
+public struct AiResourceContent: Codable, Sendable, Hashable {
+    public let uri: String
+    public let mimeType: String
+    public let text: String
+    public let redacted: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case uri, text, redacted
+        case mimeType = "mime_type"
+    }
+}
+
+public struct AiChatMessage: Codable, Sendable, Hashable {
+    public let role: String
+    public let content: String
+
+    public init(role: String, content: String) {
+        self.role = role
+        self.content = content
+    }
+}
+
+public struct AiToolTraceEntry: Codable, Sendable, Hashable, Identifiable {
+    public var id: String { "\(tool)-\(elapsedMs)-\(summary)" }
+    public let tool: String
+    public let arguments: JSONValue
+    public let ok: Bool
+    public let summary: String
+    public let elapsedMs: UInt64
+    public let proposedActionId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tool, arguments, ok, summary
+        case elapsedMs = "elapsed_ms"
+        case proposedActionId = "proposed_action_id"
+    }
+}
+
+public struct AiProposedAction: Codable, Sendable, Identifiable, Hashable {
+    public let id: String
+    public let tool: String
+    public let title: String
+    public let summary: String
+    public let reason: String
+    public let itemId: String
+    public let itemTitle: String
+    public let changes: [String]
+    public var status: String
+    public let createdMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case id, tool, title, summary, reason, changes, status
+        case itemId = "item_id"
+        case itemTitle = "item_title"
+        case createdMs = "created_ms"
+    }
+}
+
+public struct AiActionOutcome: Codable, Sendable, Hashable {
+    public let actionId: String
+    public let approved: Bool
+    public let status: String
+    public let message: String
+    public let updatedItemId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case approved, status, message
+        case actionId = "action_id"
+        case updatedItemId = "updated_item_id"
+    }
+}
+
+public struct AiChatResponse: Codable, Sendable, Hashable {
+    public let reply: String
+    public let thinking: String?
+    public let model: String
+    public let latencyMs: UInt64
+    public let toolTrace: [AiToolTraceEntry]
+    public let proposedActions: [AiProposedAction]
+    public let attachedResources: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case reply, thinking, model
+        case latencyMs = "latency_ms"
+        case toolTrace = "tool_trace"
+        case proposedActions = "proposed_actions"
+        case attachedResources = "attached_resources"
+    }
+}

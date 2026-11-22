@@ -3,6 +3,7 @@
 //! unlock brute-force backoff, tamper-evident audit logging, and generation-tagged
 //! read caches for sub-millisecond RPC responses.
 
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -97,6 +98,16 @@ pub struct MetaConfig {
     pub ssh_agent_touchid: bool,
     #[serde(default)]
     pub ssh_agent_grace_seconds: u64,
+    #[serde(default = "default_true")]
+    pub ai_enabled: bool,
+    #[serde(default = "default_ai_endpoint")]
+    pub ai_endpoint: String,
+    #[serde(default = "default_ai_model")]
+    pub ai_model: String,
+    #[serde(default)]
+    pub ai_include_notes: bool,
+    #[serde(default)]
+    pub ai_think_enabled: bool,
     #[serde(default)]
     pub device_name: String,
     #[serde(default)]
@@ -115,6 +126,12 @@ fn default_clipboard_clear() -> u64 {
 fn default_true() -> bool {
     true
 }
+fn default_ai_endpoint() -> String {
+    "http://100.109.107.16:11434".into()
+}
+fn default_ai_model() -> String {
+    "gemma4:12b-it-qat".into()
+}
 
 impl Default for MetaConfig {
     fn default() -> Self {
@@ -127,6 +144,11 @@ impl Default for MetaConfig {
             ssh_agent_enabled: true,
             ssh_agent_touchid: true,
             ssh_agent_grace_seconds: 0,
+            ai_enabled: true,
+            ai_endpoint: default_ai_endpoint(),
+            ai_model: default_ai_model(),
+            ai_include_notes: false,
+            ai_think_enabled: false,
             device_name: host_short_name(),
             vault_id: String::new(),
         }
@@ -187,6 +209,7 @@ pub struct DaemonState {
     pub key_source: RwLock<String>,
     pub cached_digest: RwLock<String>,
     pub audit: AuditLog,
+    pub ai_actions: Mutex<HashMap<String, crate::ai::PendingAction>>,
     cache: RwLock<ReadCache>,
     unlock_guard: Mutex<UnlockLimiter>,
     boot: Instant,
@@ -233,6 +256,7 @@ impl DaemonState {
             }),
             cached_digest: RwLock::new(String::new()),
             audit: AuditLog::new(&home),
+            ai_actions: Mutex::new(HashMap::new()),
             cache: RwLock::new(ReadCache::default()),
             unlock_guard: Mutex::new(UnlockLimiter::default()),
             boot: Instant::now(),
@@ -561,6 +585,7 @@ impl DaemonState {
 
     pub fn lock(&self, actor: &str) {
         *self.open.write() = None;
+        self.ai_actions.lock().clear();
         self.invalidate_cache();
         self.record_audit("lock", actor, "vault locked and memory zeroized");
     }
@@ -1010,7 +1035,7 @@ fn read_meta(home: &Path) -> MetaConfig {
         .unwrap_or_default()
 }
 
-fn write_meta(home: &Path, meta: &MetaConfig) -> Result<(), String> {
+pub(crate) fn write_meta(home: &Path, meta: &MetaConfig) -> Result<(), String> {
     let s = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
     write_secret_atomic(&home.join("meta.json"), s.as_bytes())
 }
