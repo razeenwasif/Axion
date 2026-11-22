@@ -14,7 +14,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use axion_proto::{AttachmentPayload, HelloInfo, Method, RpcRequest, RpcResponse, PROTOCOL_VERSION};
+use axion_proto::{
+    AttachmentPayload, HelloInfo, Method, RpcRequest, RpcResponse, SshAgentSignResponseWire,
+    PROTOCOL_VERSION,
+};
 use axion_vault::generator::{generate_passphrase, generate_password};
 use axion_vault::import::{export_flux_vault, import_bytes, merge_flux_credentials};
 use axion_vault::totp;
@@ -27,9 +30,9 @@ use crate::peer;
 use crate::ssh_agent;
 use crate::state::{write_secret_atomic, DaemonState};
 
-const MAX_IPC_LINE_BYTES: u64 = 24 * 1024 * 1024;
-const MAX_IPC_CLIENTS: usize = 32;
-const IPC_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const MAX_IPC_LINE_BYTES: u64 = 24 * 1024 * 1024;
+pub(crate) const MAX_IPC_CLIENTS: usize = 32;
+pub(crate) const IPC_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn run_ipc_server(state: Arc<DaemonState>) -> Result<(), String> {
     let sock_path = state.home.join("axiond.sock");
@@ -182,7 +185,7 @@ fn handle_client(state: Arc<DaemonState>, stream: UnixStream, actor: String) {
     }
 }
 
-fn dispatch(state: &DaemonState, req: RpcRequest, actor: &str) -> RpcResponse {
+pub(crate) fn dispatch(state: &DaemonState, req: RpcRequest, actor: &str) -> RpcResponse {
     let id = req.id;
     match req.method {
         Method::Hello => {
@@ -197,6 +200,8 @@ fn dispatch(state: &DaemonState, req: RpcRequest, actor: &str) -> RpcResponse {
                     locked: st.locked,
                     item_count: st.total_items,
                     login_count: st.login_count,
+                    storage_mode: "local".into(),
+                    remote_url: None,
                 },
             )
         }
@@ -569,6 +574,38 @@ fn dispatch(state: &DaemonState, req: RpcRequest, actor: &str) -> RpcResponse {
             }
             Err(e) => RpcResponse::err(id, e),
         },
+        Method::SshAgentListIdentities => {
+            RpcResponse::ok(id, ssh_agent::list_identities_wire(state))
+        }
+        Method::SshAgentSign {
+            key_blob_b64,
+            data_b64,
+            flags,
+            caller,
+        } => {
+            let kb = match base64::engine::general_purpose::STANDARD.decode(key_blob_b64.trim()) {
+                Ok(b) => b,
+                Err(e) => return RpcResponse::err(id, format!("invalid key_blob_b64: {e}")),
+            };
+            let data = match base64::engine::general_purpose::STANDARD.decode(data_b64.trim()) {
+                Ok(b) => b,
+                Err(e) => return RpcResponse::err(id, format!("invalid data_b64: {e}")),
+            };
+            let full_actor = if caller.trim().is_empty() {
+                actor.to_string()
+            } else {
+                format!("{actor}/{caller}")
+            };
+            match ssh_agent::sign_remote_challenge(state, &kb, &data, flags, &full_actor) {
+                Ok(sig_blob) => RpcResponse::ok(
+                    id,
+                    SshAgentSignResponseWire {
+                        sig_blob_b64: base64::engine::general_purpose::STANDARD.encode(sig_blob),
+                    },
+                ),
+                Err(e) => RpcResponse::err(id, e),
+            }
+        }
 
         // ── Companion Device Pairing (iOS / iPadOS) ──
         Method::PairingPayload => match state.pairing_bundle() {

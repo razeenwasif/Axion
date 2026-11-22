@@ -126,6 +126,14 @@ struct HomeView: View {
                             .padding(.horizontal, 8)
                             .frame(height: 20)
                             .background(A.accent.opacity(0.14), in: Capsule())
+                        if status?.storageMode == "remote" {
+                            Text("ZERO LOCAL")
+                                .font(A.mono(10, weight: .semibold))
+                                .foregroundStyle(A.info)
+                                .padding(.horizontal, 8)
+                                .frame(height: 20)
+                                .background(A.info.opacity(0.14), in: Capsule())
+                        }
                         if model.screenCaptureShield {
                             Label("Shield", systemImage: "eye.slash.fill")
                                 .font(.system(size: 10.5, weight: .medium))
@@ -234,16 +242,21 @@ struct HomeView: View {
         let sync = model.syncStatus
         let flux = model.fluxStatus
         let ssh = model.sshAgentInfo
+        let isRemote = model.status?.storageMode == "remote"
 
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             meshTile(
-                label: "Tailscale Peer",
-                title: sync?.peerName ?? "Standalone",
-                status: sync?.peerOnline == true ? (sync?.inSync == true ? "In Sync" : "Online") : "Offline",
-                dotColor: sync?.peerOnline == true ? A.ok : A.warn,
-                icon: "arrow.triangle.2.circlepath"
+                label: isRemote ? "Vault Server" : "Tailscale Peer",
+                title: isRemote ? "Mac mini Server" : (sync?.peerName ?? "Standalone"),
+                status: isRemote ? "Live RPC" : (sync?.peerOnline == true ? (sync?.inSync == true ? "In Sync" : "Online") : "Offline"),
+                dotColor: isRemote ? A.ok : (sync?.peerOnline == true ? A.ok : A.warn),
+                icon: isRemote ? "server.rack" : "arrow.triangle.2.circlepath"
             ) {
-                Task { await model.triggerSync() }
+                if isRemote {
+                    model.destination = .syncAndFlux
+                } else {
+                    Task { await model.triggerSync() }
+                }
             }
 
             meshTile(

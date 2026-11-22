@@ -576,6 +576,8 @@ public struct VaultStatus: Codable, Sendable {
     public let sshAgentEnabled: Bool
     public let sshAgentTouchId: Bool
     public let sshAgentGraceSeconds: UInt64
+    public let storageMode: String
+    public let remoteUrl: String?
     public let digest: String
 
     enum CodingKeys: String, CodingKey {
@@ -593,6 +595,8 @@ public struct VaultStatus: Codable, Sendable {
         case sshAgentEnabled = "ssh_agent_enabled"
         case sshAgentTouchId = "ssh_agent_touchid"
         case sshAgentGraceSeconds = "ssh_agent_grace_seconds"
+        case storageMode = "storage_mode"
+        case remoteUrl = "remote_url"
     }
 
     public init(from decoder: Decoder) throws {
@@ -612,6 +616,8 @@ public struct VaultStatus: Codable, Sendable {
         sshAgentEnabled = try c.decodeIfPresent(Bool.self, forKey: .sshAgentEnabled) ?? true
         sshAgentTouchId = try c.decodeIfPresent(Bool.self, forKey: .sshAgentTouchId) ?? true
         sshAgentGraceSeconds = try c.decodeIfPresent(UInt64.self, forKey: .sshAgentGraceSeconds) ?? 0
+        storageMode = try c.decodeIfPresent(String.self, forKey: .storageMode) ?? "local"
+        remoteUrl = try c.decodeIfPresent(String.self, forKey: .remoteUrl)
         digest = try c.decode(String.self, forKey: .digest)
     }
 }
@@ -890,6 +896,8 @@ public struct SecurityPosture: Codable, Sendable {
     public let auditChainValid: Bool
     public let auditEntries: Int
     public let unlockFailures: UInt32
+    public let storageMode: String
+    public let remoteUrl: String?
 
     enum CodingKeys: String, CodingKey {
         case protection
@@ -903,6 +911,25 @@ public struct SecurityPosture: Codable, Sendable {
         case auditChainValid = "audit_chain_valid"
         case auditEntries = "audit_entries"
         case unlockFailures = "unlock_failures"
+        case storageMode = "storage_mode"
+        case remoteUrl = "remote_url"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        keySource = try c.decode(String.self, forKey: .keySource)
+        protection = try c.decode(String.self, forKey: .protection)
+        vaultFormat = try c.decode(String.self, forKey: .vaultFormat)
+        memoryLocked = try c.decode(Bool.self, forKey: .memoryLocked)
+        coreDumpsDisabled = try c.decode(Bool.self, forKey: .coreDumpsDisabled)
+        peerAuth = try c.decode(String.self, forKey: .peerAuth)
+        tailscaleOnly = try c.decode(Bool.self, forKey: .tailscaleOnly)
+        listenAddr = try c.decodeIfPresent(String.self, forKey: .listenAddr)
+        auditChainValid = try c.decode(Bool.self, forKey: .auditChainValid)
+        auditEntries = try c.decode(Int.self, forKey: .auditEntries)
+        unlockFailures = try c.decode(UInt32.self, forKey: .unlockFailures)
+        storageMode = try c.decodeIfPresent(String.self, forKey: .storageMode) ?? "local"
+        remoteUrl = try c.decodeIfPresent(String.self, forKey: .remoteUrl)
     }
 }
 

@@ -148,6 +148,13 @@ pub enum Method {
     // Built-in SSH Agent (SSH_AUTH_SOCK + Touch ID signing approval)
     SshAgentStatus,
     InstallSshConfig,
+    SshAgentListIdentities,
+    SshAgentSign {
+        key_blob_b64: String,
+        data_b64: String,
+        flags: u32,
+        caller: String,
+    },
 
     // Companion Device Pairing (iOS / iPadOS QR code over local verified IPC)
     PairingPayload,
@@ -223,6 +230,10 @@ pub struct HelloInfo {
     pub locked: bool,
     pub item_count: usize,
     pub login_count: usize,
+    #[serde(default = "default_local")]
+    pub storage_mode: String,
+    #[serde(default)]
+    pub remote_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -247,11 +258,19 @@ pub struct VaultStatus {
     pub ssh_agent_touchid: bool,
     #[serde(default)]
     pub ssh_agent_grace_seconds: u64,
+    #[serde(default = "default_local")]
+    pub storage_mode: String,
+    #[serde(default)]
+    pub remote_url: Option<String>,
     pub digest: String,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_local() -> String {
+    "local".into()
 }
 
 /// Safe metadata-only view for item lists (never carries raw passwords/keys/CVVs).
@@ -399,6 +418,21 @@ pub struct SecurityPosture {
     pub audit_chain_valid: bool,
     pub audit_entries: usize,
     pub unlock_failures: u32,
+    #[serde(default = "default_local")]
+    pub storage_mode: String,
+    #[serde(default)]
+    pub remote_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SshAgentIdentityWire {
+    pub pub_blob_b64: String,
+    pub comment: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SshAgentSignResponseWire {
+    pub sig_blob_b64: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

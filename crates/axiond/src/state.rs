@@ -141,6 +141,10 @@ pub struct PeerConfig {
     pub peer_name: Option<String>,
     #[serde(default)]
     pub peer_url: Option<String>,
+    /// When set on a thin-client MacBook, `axiond` proxies all RPCs to this remote
+    /// Tailscale vault server without initializing any local `vault.bin`.
+    #[serde(default)]
+    pub remote_url: Option<String>,
     /// 64-char hex HMAC secret shared between paired Macs (never sent over the wire).
     #[serde(default)]
     pub sync_token: String,
@@ -306,6 +310,8 @@ impl DaemonState {
             audit_chain_valid: audit.chain_valid,
             audit_entries: audit.total_entries,
             unlock_failures: self.unlock_guard.lock().failures,
+            storage_mode: "local".into(),
+            remote_url: None,
         }
     }
 
@@ -352,6 +358,8 @@ impl DaemonState {
             ssh_agent_enabled: meta.ssh_agent_enabled,
             ssh_agent_touchid: meta.ssh_agent_touchid,
             ssh_agent_grace_seconds: meta.ssh_agent_grace_seconds,
+            storage_mode: "local".into(),
+            remote_url: None,
             digest,
         }
     }
@@ -1005,6 +1013,10 @@ fn read_meta(home: &Path) -> MetaConfig {
 fn write_meta(home: &Path, meta: &MetaConfig) -> Result<(), String> {
     let s = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
     write_secret_atomic(&home.join("meta.json"), s.as_bytes())
+}
+
+pub fn read_peer_config(home: &Path) -> PeerConfig {
+    read_peer(home)
 }
 
 fn read_peer(home: &Path) -> PeerConfig {

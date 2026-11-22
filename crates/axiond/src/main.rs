@@ -4,6 +4,7 @@ mod audit;
 mod flux_bridge;
 mod ipc;
 mod peer;
+mod proxy;
 mod ssh_agent;
 mod state;
 
@@ -26,6 +27,7 @@ fn main() {
 
     let mut home = default_home();
     let mut listen: Option<String> = None;
+    let mut remote_override: Option<String> = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -38,12 +40,15 @@ fn main() {
             "--listen" => {
                 listen = args.next();
             }
+            "--remote" => {
+                remote_override = args.next();
+            }
             "--version" | "-V" => {
                 println!("axiond {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             "--help" | "-h" => {
-                println!("axiond [--home DIR] [--listen TAILSCALE_IP:PORT]");
+                println!("axiond [--home DIR] [--listen TAILSCALE_IP:PORT] [--remote URL]");
                 return;
             }
             other => {
@@ -51,6 +56,23 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+
+    let peer_cfg = state::read_peer_config(&home);
+    let effective_remote = remote_override
+        .or(peer_cfg.remote_url)
+        .filter(|s| !s.trim().is_empty());
+
+    if let Some(remote_url) = effective_remote {
+        if peer_cfg.sync_token.trim().is_empty() {
+            eprintln!("axiond: sync_token missing in sync.json for remote proxy mode");
+            std::process::exit(2);
+        }
+        if let Err(e) = proxy::run_remote_proxy(home, remote_url, peer_cfg.sync_token) {
+            eprintln!("axiond: remote proxy fatal: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     let st = state::DaemonState::init(home, listen);

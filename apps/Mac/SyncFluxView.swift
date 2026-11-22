@@ -75,25 +75,49 @@ struct SyncFluxView: View {
 
     private var syncCard: some View {
         let sync = model.syncStatus
+        let isRemote = model.status?.storageMode == "remote"
         return VStack(alignment: .leading, spacing: 14) {
+            if isRemote {
+                HStack(spacing: 12) {
+                    Image(systemName: "externaldrive.badge.icloud")
+                        .font(.system(size: 18))
+                        .foregroundStyle(A.info)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Zero-Local-Storage Thin Client Mode")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(A.text)
+                        Text("Serving directly from Mac mini (\(model.status?.remoteUrl ?? "100.97.247.34:4747")) over HMAC-SHA256 Tailscale RPC. Zero credentials or vault files are stored on this MacBook.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(A.muted)
+                    }
+                    Spacer()
+                }
+                .padding(12)
+                .background(A.info.opacity(0.11), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(A.info.opacity(0.28), lineWidth: 1)
+                )
+            }
+
             HStack {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                         .font(.system(size: 17))
                         .foregroundStyle(A.accent)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Multi-Mac Encrypted Sync")
+                        Text(isRemote ? "Authoritative Mac mini Server" : "Multi-Mac Encrypted Sync")
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(A.text)
-                        Text("This Mac: \(sync?.deviceName ?? "Mac") · AES-256-GCM + AAD LWW merge")
+                        Text(isRemote ? "Hosted on \(sync?.deviceName ?? "Mac mini") · AES-256-GCM + Argon2id" : "This Mac: \(sync?.deviceName ?? "Mac") · AES-256-GCM + AAD LWW merge")
                             .font(.system(size: 11.5))
                             .foregroundStyle(A.muted)
                     }
                 }
                 Spacer()
                 HStack(spacing: 7) {
-                    Dot(color: sync?.peerOnline == true ? A.ok : A.warn, glow: sync?.peerOnline == true)
-                    Text(sync?.peerOnline == true ? (sync?.inSync == true ? "In Sync" : "Peer Online") : "Peer Offline")
+                    Dot(color: (isRemote || sync?.peerOnline == true) ? A.ok : A.warn, glow: isRemote || sync?.peerOnline == true)
+                    Text(isRemote ? "Connected · Zero Local" : (sync?.peerOnline == true ? (sync?.inSync == true ? "In Sync" : "Peer Online") : "Peer Offline"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(A.text)
                 }
@@ -108,9 +132,11 @@ struct SyncFluxView: View {
                 .disabled(model.isSyncing)
             }
 
-            HStack(spacing: 10) {
-                inputField("Peer Name", placeholder: "Mac mini", text: $peerName)
-                inputField("Peer Address (Tailscale / LAN)", placeholder: "http://100.97.247.34:4747", text: $peerUrl, mono: true)
+            if !isRemote {
+                HStack(spacing: 10) {
+                    inputField("Peer Name", placeholder: "Mac mini", text: $peerName)
+                    inputField("Peer Address (Tailscale / LAN)", placeholder: "http://100.97.247.34:4747", text: $peerUrl, mono: true)
+                }
             }
 
             HStack {
@@ -127,17 +153,19 @@ struct SyncFluxView: View {
                 .toggleStyle(.switch)
                 .font(.system(size: 12.5))
                 Spacer()
-                Button("Save Peer") {
-                    Task {
-                        do {
-                            _ = try await model.client.configurePeer(peerUrl: peerUrl, peerName: peerName)
-                            await model.triggerSync()
-                        } catch {
-                            model.toast(error.localizedDescription, isError: true)
+                if !isRemote {
+                    Button("Save Peer") {
+                        Task {
+                            do {
+                                _ = try await model.client.configurePeer(peerUrl: peerUrl, peerName: peerName)
+                                await model.triggerSync()
+                            } catch {
+                                model.toast(error.localizedDescription, isError: true)
+                            }
                         }
                     }
+                    .buttonStyle(PillButtonStyle(kind: .secondary, height: 28))
                 }
-                .buttonStyle(PillButtonStyle(kind: .secondary, height: 28))
             }
 
             if let last = sync?.lastSyncMs {

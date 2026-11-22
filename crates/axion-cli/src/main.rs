@@ -64,6 +64,14 @@ fn main() {
             let flux: FluxBridgeStatus = unwrap_or_exit(call(Method::FluxBridgeStatus));
             println!("Axion Vault ({})", st.device_name);
             println!("  State:      {}", if st.locked { "locked" } else { "unlocked" });
+            if st.storage_mode == "remote" {
+                println!(
+                    "  Storage:    remote -> {} (zero local storage)",
+                    st.remote_url.as_deref().unwrap_or("Mac mini")
+                );
+            } else {
+                println!("  Storage:    local");
+            }
             println!("  Protection: {} ({})", st.protection, st.key_source);
             println!("  Items:      {} ({} logins, {} in trash)", st.total_items, st.login_count, st.trashed_items);
             println!(
@@ -200,6 +208,14 @@ fn main() {
         "security" => {
             let p: SecurityPosture = unwrap_or_exit(call(Method::SecurityInfo));
             println!("Axion Security Posture");
+            if p.storage_mode == "remote" {
+                println!(
+                    "  Storage:        remote -> {} (zero local storage)",
+                    p.remote_url.as_deref().unwrap_or("Mac mini")
+                );
+            } else {
+                println!("  Storage:        local");
+            }
             println!("  Vault format:   {}", p.vault_format);
             println!("  Key storage:    {} (protection: {})", p.key_source, p.protection);
             println!("  Key RAM mlock:  {}", if p.memory_locked { "pinned (mlock)" } else { "unlocked/unpinned" });

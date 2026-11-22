@@ -20,8 +20,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use axion_proto::{SshAgentInfo, SshAgentKeyInfo};
+use axion_proto::{SshAgentIdentityWire, SshAgentInfo, SshAgentKeyInfo};
 use axion_vault::{unix_ms, ItemPayload};
+use base64::Engine;
 use parking_lot::Mutex;
 use signature::{SignatureEncoding, Signer};
 use ssh_key::{HashAlg, PrivateKey};
@@ -29,11 +30,11 @@ use ssh_key::{HashAlg, PrivateKey};
 use crate::ipc::verify_peer;
 use crate::state::DaemonState;
 
-const SSH_AGENT_FAILURE: u8 = 5;
-const SSH_AGENTC_REQUEST_IDENTITIES: u8 = 11;
-const SSH_AGENT_IDENTITIES_ANSWER: u8 = 12;
-const SSH_AGENTC_SIGN_REQUEST: u8 = 13;
-const SSH_AGENT_SIGN_RESPONSE: u8 = 14;
+pub(crate) const SSH_AGENT_FAILURE: u8 = 5;
+pub(crate) const SSH_AGENTC_REQUEST_IDENTITIES: u8 = 11;
+pub(crate) const SSH_AGENT_IDENTITIES_ANSWER: u8 = 12;
+pub(crate) const SSH_AGENTC_SIGN_REQUEST: u8 = 13;
+pub(crate) const SSH_AGENT_SIGN_RESPONSE: u8 = 14;
 
 const SSH_AGENT_RSA_SHA2_256: u32 = 0x02;
 const SSH_AGENT_RSA_SHA2_512: u32 = 0x04;
@@ -294,11 +295,83 @@ fn handle_agent_client(
     }
 }
 
-fn send_frame(stream: &mut UnixStream, body: &[u8]) -> std::io::Result<()> {
+pub(crate) fn send_frame(stream: &mut UnixStream, body: &[u8]) -> std::io::Result<()> {
     let len = (body.len() as u32).to_be_bytes();
     stream.write_all(&len)?;
     stream.write_all(body)?;
     stream.flush()
+}
+
+/// Export active SSH public keys + comments for remote thin-client SSH Agent proxies.
+pub fn list_identities_wire(state: &DaemonState) -> Vec<SshAgentIdentityWire> {
+    if !state.meta.read().ssh_agent_enabled {
+        return Vec::new();
+    }
+    load_active_key_metadata(state)
+        .into_iter()
+        .map(|k| SshAgentIdentityWire {
+            pub_blob_b64: base64::engine::general_purpose::STANDARD.encode(&k.pub_blob),
+            comment: k.comment,
+        })
+        .collect()
+}
+
+/// Sign an SSH challenge on behalf of an authenticated remote thin-client proxy.
+/// Touch ID approval is enforced locally on the thin client before forwarding.
+pub fn sign_remote_challenge(
+    state: &DaemonState,
+    key_blob: &[u8],
+    data: &[u8],
+    flags: u32,
+    actor: &str,
+) -> Result<Vec<u8>, String> {
+    if !state.meta.read().ssh_agent_enabled {
+        state.record_audit("ssh_sign_denied", actor, "SSH agent disabled");
+        return Err("SSH agent disabled".into());
+    }
+    let Some((title, fp, pk)) = find_matching_key(state, key_blob) else {
+        state.record_audit("ssh_sign_denied", actor, "key not found or vault locked");
+        return Err("SSH key not found or vault locked".into());
+    };
+    match sign_with_key(&pk, data, flags) {
+        Ok(sig_blob) => {
+            state.record_audit(
+                "ssh_sign_ok",
+                actor,
+                &format!("signed (remote) with '{title}' ({fp})"),
+            );
+            Ok(sig_blob)
+        }
+        Err(e) => {
+            state.record_audit("ssh_sign_fail", actor, &format!("'{title}': {e}"));
+            Err(e)
+        }
+    }
+}
+
+fn find_matching_key(state: &DaemonState, key_blob: &[u8]) -> Option<(String, String, PrivateKey)> {
+    state
+        .read_open(|vault| {
+            for item in vault.active_items() {
+                let ItemPayload::SshKey(sk) = &item.payload else {
+                    continue;
+                };
+                if sk.private_key.trim().is_empty() {
+                    continue;
+                }
+                if let Some(pk) = parse_private_key(&sk.private_key, &sk.passphrase) {
+                    if let Ok(pub_blob) = pk.public_key().to_bytes() {
+                        if pub_blob == key_blob {
+                            let fp = pk.public_key().fingerprint(HashAlg::Sha256).to_string();
+                            return Some((item.title.clone(), fp, pk));
+                        }
+                    }
+                }
+            }
+            None
+        })
+        .ok()
+        .flatten()
 }
 
 fn handle_list_identities(state: &DaemonState) -> Vec<u8> {
@@ -348,27 +421,7 @@ fn handle_sign_request(
     };
 
     // Locate matching private key in unlocked vault.
-    let found = state.read_open(|vault| {
-        for item in vault.active_items() {
-            let ItemPayload::SshKey(sk) = &item.payload else {
-                continue;
-            };
-            if sk.private_key.trim().is_empty() {
-                continue;
-            }
-            if let Some(pk) = parse_private_key(&sk.private_key, &sk.passphrase) {
-                if let Ok(pub_blob) = pk.public_key().to_bytes() {
-                    if pub_blob == key_blob {
-                        let fp = pk.public_key().fingerprint(HashAlg::Sha256).to_string();
-                        return Some((item.title.clone(), fp, pk));
-                    }
-                }
-            }
-        }
-        None
-    });
-
-    let Ok(Some((title, fp, pk))) = found else {
+    let Some((title, fp, pk)) = find_matching_key(state, key_blob) else {
         state.record_audit("ssh_sign_denied", actor, "key not found or vault locked");
         return vec![SSH_AGENT_FAILURE];
     };
@@ -406,7 +459,7 @@ fn handle_sign_request(
     }
 }
 
-fn request_touchid_approval(home: &Path, reason: &str) -> bool {
+pub(crate) fn request_touchid_approval(home: &Path, reason: &str) -> bool {
     let helper = touchid_helper_path(home);
     if !helper.is_file() {
         eprintln!("axiond: Touch ID helper missing at {}", helper.display());
@@ -480,7 +533,7 @@ fn sign_with_key(pk: &PrivateKey, data: &[u8], flags: u32) -> Result<Vec<u8>, St
     }
 }
 
-fn write_ssh_string(buf: &mut Vec<u8>, bytes: &[u8]) {
+pub(crate) fn write_ssh_string(buf: &mut Vec<u8>, bytes: &[u8]) {
     buf.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
     buf.extend_from_slice(bytes);
 }
@@ -502,7 +555,7 @@ fn write_ssh_mpint(buf: &mut Vec<u8>, raw: &[u8]) {
     }
 }
 
-fn read_ssh_string<'a>(slice: &mut &'a [u8]) -> Option<&'a [u8]> {
+pub(crate) fn read_ssh_string<'a>(slice: &mut &'a [u8]) -> Option<&'a [u8]> {
     if slice.len() < 4 {
         return None;
     }

@@ -193,13 +193,20 @@ struct HeaderBar: View {
             .buttonStyle(.plain)
             .help("Flux browser password manager integration")
 
-            // Mac mini <-> MacBook Peer Sync Pill
+            // Mac mini <-> MacBook Peer Sync or Remote Thin Client Pill
             Button {
-                Task { await model.triggerSync() }
+                if model.status?.storageMode == "remote" {
+                    Task { await model.refreshAll() }
+                } else {
+                    Task { await model.triggerSync() }
+                }
             } label: {
+                let isRemote = model.status?.storageMode == "remote"
                 let sync = model.syncStatus
                 let dotColor: Color = if model.isSyncing {
                     A.info
+                } else if isRemote {
+                    model.connection == .connected ? A.ok : A.warn
                 } else if sync?.peerOnline == true && sync?.inSync == true {
                     A.ok
                 } else if sync?.peerOnline == true {
@@ -209,7 +216,9 @@ struct HeaderBar: View {
                 } else {
                     A.faint
                 }
-                let label: String = if model.isSyncing {
+                let label: String = if isRemote {
+                    "Mac mini · Zero Local"
+                } else if model.isSyncing {
                     "Syncing…"
                 } else if let peer = sync?.peerName, sync?.peerOnline == true {
                     "Synced · \(peer)"
@@ -219,7 +228,7 @@ struct HeaderBar: View {
                     "Local Vault"
                 }
                 HStack(spacing: 7) {
-                    Dot(color: dotColor, glow: sync?.peerOnline == true || model.isSyncing)
+                    Dot(color: dotColor, glow: isRemote || sync?.peerOnline == true || model.isSyncing)
                     Text(label)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(A.text)
@@ -229,7 +238,7 @@ struct HeaderBar: View {
                 .background(A.island, in: Capsule())
             }
             .buttonStyle(.plain)
-            .help("Click to sync vault now (⌘S)")
+            .help(model.status?.storageMode == "remote" ? "Connected to Mac mini vault server (zero local storage)" : "Click to sync vault now (⌘S)")
 
             // + New Item Menu
             Menu {

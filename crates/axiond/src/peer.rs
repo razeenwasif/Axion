@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use axion_proto::SyncResult;
+use axion_proto::{RpcRequest, SyncResult};
 use axion_vault::sync::{peek_envelope_header, MergeStats};
 use axion_vault::{encode_hex, random_bytes, unix_ms};
 use hmac::{Hmac, Mac};
@@ -30,10 +30,10 @@ const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_HEADER_LINE_BYTES: usize = 4096;
 const MAX_HEADERS: usize = 32;
 const IO_TIMEOUT: Duration = Duration::from_secs(6);
-const MAX_PEER_CONNS: usize = 8;
+const MAX_PEER_CONNS: usize = 24;
 const MAX_SKEW_SECS: i64 = 60;
 const NONCE_TTL_SECS: u64 = 120;
-const RATE_LIMIT_PER_MIN: u32 = 90;
+const RATE_LIMIT_PER_MIN: u32 = 600;
 
 #[derive(Serialize, Deserialize)]
 struct PeerHealth {
@@ -201,6 +201,7 @@ fn handle_http_conn(state: Arc<DaemonState>, guard: Arc<PeerGuard>, mut stream: 
     let mut ts_hdr = String::new();
     let mut nonce_hdr = String::new();
     let mut sig_hdr = String::new();
+    let mut actor_hdr = String::new();
 
     for _ in 0..MAX_HEADERS {
         let Some(line) = read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) else {
@@ -218,6 +219,13 @@ fn handle_http_conn(state: Arc<DaemonState>, guard: Arc<PeerGuard>, mut stream: 
                 "x-axion-timestamp" => ts_hdr = val.to_string(),
                 "x-axion-nonce" => nonce_hdr = val.to_string(),
                 "x-axion-signature" => sig_hdr = val.to_string(),
+                "x-axion-actor" => {
+                    actor_hdr = val
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/'))
+                        .take(64)
+                        .collect();
+                }
                 _ => {}
             }
         }
@@ -297,6 +305,23 @@ fn handle_http_conn(state: Arc<DaemonState>, guard: Arc<PeerGuard>, mut stream: 
                 send_http(&mut stream, 400, "application/json", msg.as_bytes());
             }
         },
+        ("POST", "/v1/rpc") => match serde_json::from_slice::<RpcRequest>(&body) {
+            Ok(req) => {
+                let remote_actor = if actor_hdr.is_empty() {
+                    format!("remote:{ip}")
+                } else {
+                    format!("remote:{ip}:{actor_hdr}")
+                };
+                let resp = crate::ipc::dispatch(&state, req, &remote_actor);
+                let json = serde_json::to_vec(&resp).unwrap_or_default();
+                send_http(&mut stream, 200, "application/json", &json);
+            }
+            Err(e) => {
+                let msg = serde_json::json!({ "error": format!("invalid RPC request JSON: {e}") })
+                    .to_string();
+                send_http(&mut stream, 400, "application/json", msg.as_bytes());
+            }
+        },
         _ => send_http(&mut stream, 404, "application/json", br#"{"error":"not found"}"#),
     }
 }
@@ -327,6 +352,37 @@ fn http_request(
     path: &str,
     body: Option<&[u8]>,
 ) -> Result<(u16, Vec<u8>), String> {
+    http_request_with(base_url, token, method, path, body, None, IO_TIMEOUT)
+}
+
+/// Forward a JSON-RPC request to the authoritative remote vault server over HMAC-signed Tailscale HTTP.
+pub(crate) fn signed_http_rpc(
+    base_url: &str,
+    token: &str,
+    actor: &str,
+    body: &[u8],
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    let (code, resp_body) =
+        http_request_with(base_url, token, "POST", "/v1/rpc", Some(body), Some(actor), timeout)?;
+    if code != 200 {
+        return Err(format!(
+            "remote vault server HTTP {code}: {}",
+            String::from_utf8_lossy(&resp_body)
+        ));
+    }
+    Ok(resp_body)
+}
+
+fn http_request_with(
+    base_url: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    actor: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, Vec<u8>), String> {
     let host_port = base_url
         .trim()
         .strip_prefix("http://")
@@ -341,18 +397,27 @@ fn http_request(
         .next()
         .ok_or_else(|| format!("no address for {host_port}"))?;
     if !is_allowed_peer_ip(addr.ip()) {
-        return Err(format!("refusing to sync with non-Tailscale IP {}", addr.ip()));
+        return Err(format!("refusing non-Tailscale remote IP {}", addr.ip()));
     }
 
     let mut stream =
         TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| e.to_string())?;
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
 
     let payload = body.unwrap_or(&[]);
     let ts = unix_secs().to_string();
     let nonce = encode_hex(&random_bytes::<16>());
     let sig = compute_request_sig(token, method, path, &ts, &nonce, payload);
+    let content_type = if path == "/v1/rpc" {
+        "application/json"
+    } else {
+        "application/octet-stream"
+    };
+    let actor_line = match actor {
+        Some(a) if !a.is_empty() => format!("X-Axion-Actor: {a}\r\n"),
+        _ => String::new(),
+    };
 
     let req = format!(
         "{method} {path} HTTP/1.1\r\n\
@@ -360,7 +425,8 @@ fn http_request(
          X-Axion-Timestamp: {ts}\r\n\
          X-Axion-Nonce: {nonce}\r\n\
          X-Axion-Signature: {sig}\r\n\
-         Content-Type: application/octet-stream\r\n\
+         {actor_line}\
+         Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
          Connection: close\r\n\r\n",
         payload.len()
@@ -568,4 +634,69 @@ pub fn spawn_background_workers(state: Arc<DaemonState>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axion_proto::{HelloInfo, Method, RpcResponse};
+
+    #[test]
+    fn remote_rpc_hmac_roundtrip_and_ip_guard() {
+        let tmp = std::env::temp_dir().join(format!(
+            "axion-peer-test-{}",
+            encode_hex(&random_bytes::<8>())
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        // Enter password mode so the unit test never reads/writes the user's macOS Keychain.
+        fs::write(tmp.join("meta.json"), br#"{"protection":"password"}"#).unwrap();
+        fs::write(tmp.join("keywrap.json"), br#"{}"#).unwrap();
+
+        let state = DaemonState::init(tmp.clone(), None);
+        let token = state.peer.read().sync_token.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let guard = Arc::new(PeerGuard::new());
+
+        let st = Arc::clone(&state);
+        let gd = Arc::clone(&guard);
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(2) {
+                let ip = stream.peer_addr().unwrap().ip();
+                handle_http_conn(Arc::clone(&st), Arc::clone(&gd), stream, ip);
+            }
+        });
+
+        let req = RpcRequest {
+            id: 42,
+            method: Method::Hello,
+        };
+        let req_bytes = serde_json::to_vec(&req).unwrap();
+        let url = format!("http://{addr}");
+
+        // Valid signed RPC succeeds.
+        let resp_bytes =
+            signed_http_rpc(&url, &token, "test:1", &req_bytes, Duration::from_secs(3)).unwrap();
+        let resp: RpcResponse = serde_json::from_slice(&resp_bytes).unwrap();
+        assert!(resp.ok);
+        assert_eq!(resp.id, 42);
+        let hello: HelloInfo = serde_json::from_value(resp.result.unwrap()).unwrap();
+        assert_eq!(hello.app, "axion");
+
+        // Wrong HMAC token gets 401.
+        let bad = signed_http_rpc(&url, "wrong-secret", "test:1", &req_bytes, Duration::from_secs(3));
+        assert!(bad.unwrap_err().contains("HTTP 401"));
+
+        // Non-Tailscale public IP is refused prior to connect.
+        let blocked = signed_http_rpc(
+            "http://8.8.8.8:4747",
+            &token,
+            "test:1",
+            &req_bytes,
+            Duration::from_secs(1),
+        );
+        assert!(blocked.unwrap_err().contains("non-Tailscale"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
