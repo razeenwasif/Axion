@@ -1,0 +1,1223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Axion Status &amp; Plan</title>
+<style>
+  :root {
+    --ground: #07090D;
+    --glow-a: rgba(92, 225, 202, 0.14);
+    --glow-b: rgba(126, 182, 255, 0.14);
+    --paper: #10141C;
+    --paper-2: #0B0E14;
+    --raise: #161B25;
+    --control: #1C222F;
+    --selected: #202A39;
+    --ink: #F0F4F9;
+    --dim: #CBD3DF;
+    --mute: #8A95A6;
+    --faint: #606B7C;
+    --line: rgba(255, 255, 255, 0.07);
+    --line-strong: rgba(255, 255, 255, 0.16);
+    --accent: #5CE1CA;
+    --on-accent: #061916;
+    --info: #7EB6FF;
+    --ok: #6FE3B5;
+    --ok-soft: rgba(111, 227, 181, 0.13);
+    --doing: #7EB6FF;
+    --doing-soft: rgba(126, 182, 255, 0.14);
+    --warn: #EBC278;
+    --warn-soft: rgba(235, 194, 120, 0.13);
+    --crit: #F08B8B;
+    --crit-soft: rgba(240, 139, 139, 0.13);
+    --violet: #BDA4FA;
+    --violet-soft: rgba(189, 164, 250, 0.14);
+    --satin: linear-gradient(100deg, #5CE1CA, #7EB6FF 55%, #BDA4FA);
+    --depth: inset 0 1px 0 rgba(255, 255, 255, 0.065), inset 0 -28px 36px -30px rgba(0, 0, 0, 0.55);
+    --shadow: 0 3px 8px -2px rgba(0, 0, 0, 0.45), 0 18px 32px -14px rgba(0, 0, 0, 0.68);
+    --lift: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 14px -8px rgba(0, 0, 0, 0.7);
+    --well: inset 0 1px 2px rgba(0, 0, 0, 0.65), inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+    --legend-rim: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 -3px 8px -3px rgba(0, 0, 0, 0.6);
+    --bar-bg: rgba(7, 9, 13, 0.94);
+    --key-face: #1C222F;
+    --key-edge: rgba(255, 255, 255, 0.14);
+    --key-drop: rgba(0, 0, 0, 0.55);
+    --display: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+    --body: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    color-scheme: dark;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --ground: #EEF3F7;
+      --glow-a: rgba(15, 138, 120, 0.11);
+      --glow-b: rgba(45, 98, 212, 0.10);
+      --paper: #FFFFFF;
+      --paper-2: #F2F5F9;
+      --raise: #E7EDF4;
+      --control: #DCE4EE;
+      --selected: #D2DFEE;
+      --ink: #0F1724;
+      --dim: #334155;
+      --mute: #526176;
+      --faint: #6E7E94;
+      --line: rgba(15, 23, 36, 0.10);
+      --line-strong: rgba(15, 23, 36, 0.22);
+      --accent: #0A8472;
+      --on-accent: #FFFFFF;
+      --info: #1E5EC9;
+      --ok: #137953;
+      --ok-soft: rgba(19, 121, 83, 0.10);
+      --doing: #1E5EC9;
+      --doing-soft: rgba(30, 94, 201, 0.10);
+      --warn: #8B5B0B;
+      --warn-soft: rgba(139, 91, 11, 0.10);
+      --crit: #B4233C;
+      --crit-soft: rgba(180, 35, 60, 0.10);
+      --violet: #6246BA;
+      --violet-soft: rgba(98, 70, 186, 0.10);
+      --depth: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+      --shadow: 0 1px 2px rgba(15, 23, 36, 0.06), 0 12px 26px -14px rgba(15, 23, 36, 0.16);
+      --lift: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 10px -6px rgba(15, 23, 36, 0.18);
+      --well: inset 0 1px 2px rgba(15, 23, 36, 0.10);
+      --legend-rim: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 -2px 6px -3px rgba(15, 23, 36, 0.12);
+      --bar-bg: rgba(238, 243, 247, 0.94);
+      --key-face: #FFFFFF;
+      --key-edge: rgba(15, 23, 36, 0.16);
+      --key-drop: rgba(15, 23, 36, 0.12);
+      color-scheme: light;
+    }
+  }
+
+  :root[data-theme="light"] {
+    --ground: #EEF3F7;
+    --glow-a: rgba(15, 138, 120, 0.11);
+    --glow-b: rgba(45, 98, 212, 0.10);
+    --paper: #FFFFFF;
+    --paper-2: #F2F5F9;
+    --raise: #E7EDF4;
+    --control: #DCE4EE;
+    --selected: #D2DFEE;
+    --ink: #0F1724;
+    --dim: #334155;
+    --mute: #526176;
+    --faint: #6E7E94;
+    --line: rgba(15, 23, 36, 0.10);
+    --line-strong: rgba(15, 23, 36, 0.22);
+    --accent: #0A8472;
+    --on-accent: #FFFFFF;
+    --info: #1E5EC9;
+    --ok: #137953;
+    --ok-soft: rgba(19, 121, 83, 0.10);
+    --doing: #1E5EC9;
+    --doing-soft: rgba(30, 94, 201, 0.10);
+    --warn: #8B5B0B;
+    --warn-soft: rgba(139, 91, 11, 0.10);
+    --crit: #B4233C;
+    --crit-soft: rgba(180, 35, 60, 0.10);
+    --violet: #6246BA;
+    --violet-soft: rgba(98, 70, 186, 0.10);
+    --depth: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    --shadow: 0 1px 2px rgba(15, 23, 36, 0.06), 0 12px 26px -14px rgba(15, 23, 36, 0.16);
+    --lift: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 10px -6px rgba(15, 23, 36, 0.18);
+    --well: inset 0 1px 2px rgba(15, 23, 36, 0.10);
+    --legend-rim: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 -2px 6px -3px rgba(15, 23, 36, 0.12);
+    --bar-bg: rgba(238, 243, 247, 0.94);
+    --key-face: #FFFFFF;
+    --key-edge: rgba(15, 23, 36, 0.16);
+    --key-drop: rgba(15, 23, 36, 0.12);
+    color-scheme: light;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: 72px; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1080px 620px at 10% -8%, var(--glow-a), transparent 62%),
+      radial-gradient(920px 680px at 102% 38%, var(--glow-b), transparent 60%),
+      var(--ground);
+    background-attachment: fixed;
+    color: var(--ink);
+    font: 15px/1.6 var(--body);
+    -webkit-font-smoothing: antialiased;
+  }
+  [hidden] { display: none !important; }
+  .gutter { padding-left: max(18px, env(safe-area-inset-left, 0px)); padding-right: max(18px, env(safe-area-inset-right, 0px)); }
+  .column { max-width: 1080px; margin: 0 auto; display: grid; gap: 60px; grid-template-columns: minmax(0, 1fr); }
+  h1, h2, h3, h4, h5 { margin: 0; text-wrap: balance; }
+  p { margin: 0; }
+  ul, ol { margin: 0; padding: 0; list-style: none; }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  code { font-family: var(--mono); font-size: 0.85em; overflow-wrap: anywhere; }
+  .mono { font-family: var(--mono); }
+  .tab-num { font-variant-numeric: tabular-nums; }
+  .eyebrow { font-size: 11.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--mute); }
+  .display { font-family: var(--display); font-weight: 600; letter-spacing: -0.025em; }
+
+  .paper { position: relative; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--depth), var(--shadow); }
+  .legend {
+    position: absolute; top: -10px; left: 20px; max-width: calc(100% - 40px);
+    display: inline-flex; align-items: center; gap: 8px; padding: 0 10px;
+    background: var(--paper); border-radius: 8px 8px 0 0; box-shadow: var(--legend-rim);
+    font-size: 11px; font-weight: 700; letter-spacing: 0.13em; text-transform: uppercase;
+    line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink);
+  }
+
+  /* Sticky section bar */
+  .bar {
+    position: sticky; top: 0; z-index: 20;
+    background: var(--bar-bg);
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    border-bottom: 1px solid var(--line);
+  }
+  .bar-inner { display: flex; align-items: center; gap: 16px; min-height: 58px; max-width: 1080px; margin: 0 auto; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); flex: none; }
+  .brand-mark {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: linear-gradient(135deg, rgba(92,225,202,0.20), rgba(126,182,255,0.16));
+    border: 1px solid rgba(92,225,202,0.35);
+    display: grid; place-items: center; color: var(--accent);
+  }
+  .brand b { font-family: var(--display); font-weight: 650; font-size: 19px; letter-spacing: -0.02em; }
+  .sections { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; padding: 6px 2px; }
+  .sections::-webkit-scrollbar { display: none; }
+  .sections a {
+    flex: none; text-decoration: none; color: var(--dim); font-weight: 600; font-size: 13px;
+    padding: 7px 13px; border-radius: 999px; white-space: nowrap;
+  }
+  .sections a:hover { color: var(--ink); background: var(--raise); }
+  .sections a[aria-current="true"] { color: var(--ink); background: var(--raise); box-shadow: var(--lift); }
+  .sections a[aria-current="true"]::after { content: ""; display: block; height: 2px; margin-top: 3px; border-radius: 2px; background: var(--satin); }
+  .theme-btn {
+    margin-left: auto; flex: none; padding: 6px 12px; border-radius: 999px;
+    border: 1px solid var(--line-strong); background: var(--raise); color: var(--dim);
+    font: 600 12px/1 var(--body); cursor: pointer;
+  }
+  .theme-btn:hover { color: var(--ink); }
+
+  main { padding-block: 38px 72px; }
+  .part { display: grid; gap: 26px; min-width: 0; scroll-margin-top: 72px; grid-template-columns: minmax(0, 1fr); }
+  .part-head { display: grid; gap: 8px; max-width: 72ch; }
+  .part-head h2 { font-size: clamp(26px, 3.8vw, 36px); line-height: 1.1; }
+  .part-head p { color: var(--dim); }
+  .kicker { display: inline-flex; align-items: center; gap: 10px; }
+  .kicker::before { content: ""; width: 26px; height: 2px; border-radius: 2px; background: var(--satin); }
+
+  /* Hero */
+  header.hero { display: grid; gap: 16px; }
+  .hero-title { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  header.hero h1 { font-size: clamp(36px, 5.8vw, 56px); line-height: 1.04; }
+  header.hero h1 .amp { color: var(--accent); }
+  .lede { color: var(--dim); max-width: 68ch; font-size: 16px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--mute); font-size: 13px; }
+  .facts b { color: var(--dim); font-weight: 650; }
+  .vitals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 8px; align-items: start; }
+  .vital { padding: 22px 18px 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+  .vital .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .vital .big { font-family: var(--display); font-size: 22px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; }
+  .vital p { color: var(--dim); font-size: 13px; line-height: 1.48; }
+  .vital .when { font-size: 11.5px; color: var(--mute); }
+
+  .pill { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 11.5px; font-weight: 650; padding: 2px 9px; border-radius: 999px; }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.ok { color: var(--ok); background: var(--ok-soft); }
+  .pill.crit { color: var(--crit); background: var(--crit-soft); }
+  .pill.warn { color: var(--warn); background: var(--warn-soft); }
+  .pill.info { color: var(--doing); background: var(--doing-soft); }
+  .pill.violet { color: var(--violet); background: var(--violet-soft); }
+  .pill.muted { color: var(--dim); background: var(--paper-2); box-shadow: var(--well); }
+
+  /* Architecture Diagram */
+  .arch-card { padding: 26px 20px 20px; display: grid; gap: 18px; }
+  .arch-scroll { overflow-x: auto; border-radius: 12px; }
+  .arch-svg { display: block; width: 100%; min-width: 740px; height: auto; }
+  .arch-box { fill: var(--paper-2); stroke: var(--line-strong); stroke-width: 1.25; }
+  .arch-box-hi { fill: var(--paper-2); stroke: var(--accent); stroke-width: 1.5; }
+  .arch-box-ai { fill: var(--paper-2); stroke: var(--info); stroke-width: 1.4; }
+  .arch-title { fill: var(--ink); font: 650 13.5px var(--body); }
+  .arch-sub { fill: var(--accent); font: 600 10.5px var(--mono); }
+  .arch-sub-i { fill: var(--info); font: 600 10.5px var(--mono); }
+  .arch-txt { fill: var(--dim); font: 400 11px var(--body); }
+  .arch-line { stroke: var(--accent); stroke-width: 1.8; fill: none; }
+  .arch-line-i { stroke: var(--info); stroke-width: 1.8; fill: none; }
+  .arch-line-d { stroke: var(--line-strong); stroke-width: 1.4; stroke-dasharray: 5 4; fill: none; }
+  .arch-lbl { fill: var(--ink); font: 600 10px var(--mono); }
+  .arch-key { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .arch-key div { padding: 12px 14px; border-radius: 12px; background: var(--paper-2); border: 1px solid var(--line); display: grid; gap: 4px; }
+  .arch-key b { font-size: 13px; color: var(--ink); }
+  .arch-key span { font-size: 12.5px; color: var(--dim); }
+
+  /* Plan */
+  .plan-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px 28px; }
+  .progress { display: grid; gap: 6px; width: 320px; max-width: 100%; flex: none; }
+  .progress .label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--dim); }
+  .progress .track { height: 7px; border-radius: 4px; background: var(--paper-2); box-shadow: var(--well); overflow: hidden; display: flex; }
+  .progress .track i { display: block; height: 100%; }
+  .p-done { background: var(--ok); }
+  .p-doing { background: var(--doing); }
+  .sync { font-size: 12px; color: var(--mute); }
+  .sizes { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--mute); }
+  .sizes b { color: var(--dim); font-weight: 600; font-family: var(--mono); }
+  .plan-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .filter-btn {
+    padding: 5px 13px; border-radius: 999px; border: 1px solid var(--line-strong);
+    background: transparent; color: var(--dim); font: 600 12.5px/1.3 var(--body); cursor: pointer;
+  }
+  .filter-btn:hover { color: var(--ink); background: var(--raise); }
+  .filter-btn.active { background: rgba(92, 225, 202, 0.16); border-color: var(--accent); color: var(--ink); }
+  .reset-btn {
+    margin-left: auto; padding: 5px 12px; border-radius: 999px;
+    border: 1px solid var(--line); background: transparent; color: var(--mute);
+    font: 500 12px/1.3 var(--body); cursor: pointer;
+  }
+  .reset-btn:hover { color: var(--ink); border-color: var(--line-strong); }
+  #phases { display: grid; gap: 38px; grid-template-columns: minmax(0, 1fr); }
+  .phase { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+  .phase-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .phase-head h3 { font-family: var(--display); font-size: 22px; font-weight: 600; letter-spacing: -0.015em; }
+  .phase-sub { color: var(--mute); font-size: 13.5px; }
+  .phase-count { margin-left: auto; color: var(--mute); font-size: 12.5px; }
+  .steps { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+  .step { display: grid; grid-template-columns: minmax(0, 1fr) 184px; gap: 8px 20px; padding: 22px 20px 18px; }
+  .step.is-next { border-color: var(--accent); box-shadow: var(--depth), var(--shadow), 0 0 0 1px var(--accent); }
+  .step.is-done .title, .step.is-skipped .title { color: var(--dim); }
+  .step.is-skipped .title { text-decoration: line-through; text-decoration-color: var(--mute); }
+  .step.is-done .legend::after { content: "✓"; color: var(--ok); }
+  .step-body { display: grid; gap: 8px; min-width: 0; }
+  .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .title { font-size: 16.5px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.35; }
+  .next-tag { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--on-accent); background: var(--accent); padding: 2px 8px; border-radius: 999px; }
+  .why { color: var(--dim); font-size: 14px; max-width: 80ch; }
+  .covers { display: grid; gap: 4px; font-size: 13.5px; color: var(--dim); max-width: 80ch; }
+  .covers li { position: relative; padding-left: 16px; }
+  .covers li::before { content: "–"; color: var(--mute); position: absolute; left: 0; }
+  .done-when { font-size: 13.5px; color: var(--dim); max-width: 80ch; }
+  .done-when b { color: var(--ink); }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .tag { font-family: var(--mono); font-size: 11.5px; color: var(--dim); background: var(--paper-2); box-shadow: var(--well); border-radius: 6px; padding: 1px 7px; }
+  .tag.you { font-family: var(--body); font-weight: 700; color: var(--warn); }
+  .ctl { display: grid; gap: 6px; align-content: start; }
+  .state { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; padding: 6px 11px; border-radius: 10px; color: var(--mute); background: var(--paper-2); box-shadow: var(--well); }
+  .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; flex: none; }
+  .state.s-doing { color: var(--doing); background: var(--doing-soft); box-shadow: none; }
+  .state.s-doing::before { background: currentColor; animation: pulse 1.8s ease-in-out infinite; }
+  .state.s-done { color: var(--ok); background: var(--ok-soft); box-shadow: none; }
+  .state.s-done::before { background: currentColor; }
+  .state.s-skipped { box-shadow: none; outline: 1px dashed var(--line-strong); outline-offset: -1px; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .ctl label { font-size: 11.5px; color: var(--mute); }
+  .ctl select { font: inherit; font-size: 13px; color: var(--ink); background: var(--raise); border: 1px solid var(--line); box-shadow: var(--lift); border-radius: 10px; padding: 6px 9px; width: 100%; }
+  .ctl time { font-size: 11.5px; color: var(--mute); }
+  .plan-foot { color: var(--mute); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 14px; }
+
+  /* AI Capabilities Explorer */
+  .cap-controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+  .search { font: 500 14px var(--body); color: var(--ink); background: var(--paper-2); box-shadow: var(--well); border: 1px solid var(--line); border-radius: 999px; padding: 9px 16px; width: min(100%, 340px); }
+  .search::placeholder { color: var(--faint); }
+  .cap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
+  .cap-card { padding: 18px 18px 16px; display: grid; gap: 8px; align-content: start; }
+  .cap-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .cap-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .cap-desc { font-size: 13px; color: var(--dim); line-height: 1.48; }
+  .cap-foot { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--mute); }
+
+  /* Shipped */
+  .days { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .day { padding: 22px 18px 18px; display: grid; gap: 12px; }
+  .day h3 { font-family: var(--display); font-size: 18.5px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .day h3 span { font-family: var(--body); font-size: 12px; color: var(--mute); font-weight: 500; }
+  .day ul { display: grid; gap: 8px; }
+  .day li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; font-size: 13px; color: var(--dim); }
+  .day li code { color: var(--accent); font-size: 11.5px; padding-top: 2px; }
+
+  /* Guide */
+  .start { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; counter-reset: s; }
+  .start li { padding: 20px 18px 16px; display: grid; gap: 6px; align-content: start; counter-increment: s; }
+  .start li::before { content: counter(s); font-family: var(--display); font-size: 26px; font-weight: 650; line-height: 1; color: var(--accent); }
+  .start b { font-size: 15px; }
+  .start p { color: var(--dim); font-size: 13px; }
+  .gcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .gcard { padding: 22px 20px 18px; display: grid; gap: 10px; align-content: start; }
+  .gcard h3 { font-family: var(--display); font-size: 18.5px; }
+  .gcard ul { padding-left: 18px; list-style: disc; display: grid; gap: 7px; font-size: 13.5px; color: var(--dim); }
+  .gcard li::marker { color: var(--accent); }
+  .gcard b { color: var(--ink); font-weight: 650; }
+  .table-card { padding: 18px 0 6px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 18px; border-bottom: 1px solid var(--line); }
+  th { font-size: 11px; font-weight: 700; letter-spacing: 0.11em; text-transform: uppercase; color: var(--mute); }
+  tr:last-child td { border-bottom: 0; }
+  td { color: var(--dim); }
+  td:first-child { color: var(--ink); font-weight: 600; white-space: nowrap; }
+
+  /* Cheatsheet */
+  kbd { display: inline-block; font-family: var(--mono); font-size: 11.5px; line-height: 1.4; padding: 1px 6px; color: var(--ink); background: var(--key-face); border: 1px solid var(--key-edge); border-radius: 6px; box-shadow: 0 1.5px 0 var(--key-drop); white-space: nowrap; }
+  .cheat-grid { columns: 2 420px; column-gap: 16px; }
+  .cheat { display: inline-block; width: 100%; break-inside: avoid; margin-bottom: 16px; padding: 20px 0 6px; }
+  .cheat td { padding: 6px 18px; }
+  .cheat td.k { width: 1%; white-space: nowrap; }
+  .cheat td.k kbd + kbd { margin-left: 4px; }
+  .cheat tr.lastv td { border-bottom: 0; }
+  .count-note { font-size: 13px; color: var(--mute); }
+  .empty { color: var(--mute); font-size: 14px; }
+
+  @media (max-width: 920px) {
+    .vitals, .start { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .days, .gcards { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 640px) {
+    main { padding-block: 26px 56px; }
+    .column { gap: 48px; }
+    .brand b { display: none; }
+    .vitals, .start { grid-template-columns: minmax(0, 1fr); }
+    .step { grid-template-columns: minmax(0, 1fr); padding: 20px 16px 16px; }
+    .ctl { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px; }
+    .ctl label { display: none; }
+    .ctl time { grid-column: 1 / -1; }
+    .progress { width: 100%; }
+    td:first-child { white-space: normal; }
+    .cheat td.k { white-space: normal; }
+  }
+  @media (prefers-reduced-motion: reduce) { .state.s-doing::before { animation: none; } }
+  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+
+<nav class="bar gutter" aria-label="Sections">
+  <div class="bar-inner">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2.5 4.5 5.8v5.7c0 5 3.2 9.4 7.5 10.8 4.3-1.4 7.5-5.8 7.5-10.8V5.8L12 2.5Z"/>
+          <path d="M12 7v10M8.5 10.5 12 7l3.5 3.5"/>
+        </svg>
+      </span>
+      <b>Axion</b>
+    </a>
+    <div class="sections">
+      <a href="#architecture" data-spy="architecture">Architecture</a>
+      <a href="#plan" data-spy="plan">Plan</a>
+      <a href="#capabilities" data-spy="capabilities">AI Capabilities</a>
+      <a href="#shipped" data-spy="shipped">Shipped</a>
+      <a href="#guide" data-spy="guide">Guide</a>
+      <a href="#cheatsheet" data-spy="cheatsheet">Cheatsheet</a>
+    </div>
+    <button type="button" class="theme-btn" id="theme-toggle" title="Toggle light/dark theme">Theme</button>
+  </div>
+</nav>
+
+<main class="gutter" id="top">
+  <div class="column">
+
+    <!-- HERO & VITALS -->
+    <header class="hero">
+      <span class="eyebrow">Axion · Encrypted Vault, Zero-Local Thin Client &amp; Local Gemma 4 AI</span>
+      <div class="hero-title">
+        <h1 class="display">Axion Status <span class="amp">&amp;</span> Plan</h1>
+      </div>
+      <p class="lede">Where the Axion ecosystem stands across Mac mini, MacBook, Windows RTX 4090, and iPhone <code>Izanagi</code> — architecture, build plan, live zero-secret Gemma 4 AI capabilities, operator guide, and command reference.</p>
+      <div class="facts">
+        <span>main <b class="mono">447ea36</b> (Neutrino)</span>
+        <span>Flux companion <b class="mono">73e3e2c</b></span>
+        <span><b class="tab-num">10</b> Axion commits</span>
+        <span><b class="tab-num">10,967</b> LOC Rust (<b class="tab-num">4</b> crates)</span>
+        <span><b class="tab-num">12,012</b> LOC Swift (<b class="tab-num">5</b> targets)</span>
+        <span><b class="tab-num">799</b> LOC deploy scripts</span>
+        <span>Snapshot <b>22 Nov 2026</b></span>
+      </div>
+
+      <section class="vitals" aria-label="Vitals">
+        <div class="vital paper">
+          <span class="legend">Repo &amp; Companion</span>
+          <div class="head"><span class="big">Pushed</span><span class="pill ok">main · 447ea36</span></div>
+          <p>Axion pushed at <code>447ea36</code> to Neutrino <code>origin/main</code> and synced to <code>mini</code>. Companion Flux browser vault thin-client mode pushed at <code>73e3e2c</code> and installed on both Macs.</p>
+          <span class="when">22 Nov 20:53 · <a href="#shipped">Commit log</a></span>
+        </div>
+
+        <div class="vital paper">
+          <span class="legend">Tailscale 3-Node Mesh</span>
+          <div class="head"><span class="big">Zero Local</span><span class="pill ok">Live Mesh</span></div>
+          <p>Mac mini (<code>100.97.247.34:4747</code>) holds the sole <code>AXIONDB2</code> vault (412 items, 404 logins, 3 SSH keys). MacBook (<code>100.123.2.114</code>) proxies all Axion, Flux &amp; SSH traffic with zero local secrets.</p>
+          <span class="when">Amaterasu 4090 at 100.109.107.16:11434</span>
+        </div>
+
+        <div class="vital paper">
+          <span class="legend">Tests &amp; Red-Team</span>
+          <div class="head"><span class="big tab-num">17 pass</span><span class="pill ok">Audit Verified</span></div>
+          <p><code>14/14</code> Rust tests (<code>8 axion_vault</code> + <code>6 axiond</code>) + <code>3/3</code> <code>AxionKitTests</code> pass. Red-team checks confirm HMAC <code>401</code> / replay rejection, public AI IP block (<code>1.1.1.1</code>), zero-secret canary redaction, and <code>54</code> audit chain entries.</p>
+          <span class="when">Signed Axion.app (codesign strict OK)</span>
+        </div>
+
+        <div class="vital paper">
+          <span class="legend">Next Up</span>
+          <div class="head"><span class="big">Hand Checks</span><span class="pill info">4 Ready</span></div>
+          <p>Unlock on MacBook to verify Flux zero-local autofill, run live Gemma 4 playbooks against the 412-item vault, re-pair iPhone <code>Izanagi</code> to Mac mini, and test remote SSH signing + Touch ID.</p>
+          <span class="when"><a href="#plan">Phase 3 below</a></span>
+        </div>
+      </section>
+    </header>
+
+    <!-- ARCHITECTURE -->
+    <section class="part" id="architecture" aria-labelledby="arch-h">
+      <div class="part-head">
+        <span class="eyebrow kicker">Topology</span>
+        <h2 class="display" id="arch-h">3-Node Zero-Secret Architecture</h2>
+        <p>Credentials never touch MacBook disk, and raw secrets never leave <code>axiond</code> toward the local LLM.</p>
+      </div>
+      <div class="arch-card paper">
+        <span class="legend">Tailscale WireGuard Mesh · Zero-Local Thin Client + Local Gemma 4</span>
+        <div class="arch-scroll">
+          <svg class="arch-svg" viewBox="0 0 920 330" role="img" aria-label="Axion 3-node Tailscale architecture diagram">
+            <defs>
+              <marker id="arrow-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="currentColor" style="color:var(--accent)"/>
+              </marker>
+              <marker id="arrow-i" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="currentColor" style="color:var(--info)"/>
+              </marker>
+            </defs>
+
+            <!-- MacBook Node -->
+            <rect class="arch-box" x="16" y="26" width="248" height="222" rx="14"/>
+            <text class="arch-title" x="32" y="54">MacBook · Tsukuyomi</text>
+            <text class="arch-sub" x="32" y="72">100.123.2.114 · ZERO LOCAL STORAGE</text>
+            <text class="arch-txt" x="32" y="98">• Axion.app + AssistantView (⌘I)</text>
+            <text class="arch-txt" x="32" y="117">• Flux.app (axion_only thin client)</text>
+            <text class="arch-txt" x="32" y="136">• axiond --remote Proxy (0600 socks)</text>
+            <text class="arch-txt" x="32" y="155">• ~/.axion/agent.sock + Touch ID gate</text>
+            <text class="arch-txt" x="32" y="182">Shredded: vault.bin, keywrap.json,</text>
+            <text class="arch-txt" x="32" y="199">key.bin, Keychain keys (Axion &amp; Flux)</text>
+            <text class="arch-txt" x="32" y="226">Kept: sync.json (remote_url + token)</text>
+
+            <!-- Connection MacBook <-> Mac mini -->
+            <path class="arch-line" d="M 264 132 L 328 132" marker-end="url(#arrow-a)" marker-start="url(#arrow-a)"/>
+            <text class="arch-lbl" x="296" y="106" text-anchor="middle">POST /v1/rpc</text>
+            <text class="arch-lbl" x="296" y="120" text-anchor="middle">HMAC-SHA256</text>
+            <text class="arch-lbl" x="296" y="152" text-anchor="middle">120s Nonce</text>
+
+            <!-- Mac mini Authoritative Node -->
+            <rect class="arch-box-hi" x="332" y="18" width="268" height="242" rx="14"/>
+            <text class="arch-title" x="348" y="46">Mac mini · Kagutsuchi (Server)</text>
+            <text class="arch-sub" x="348" y="64">100.97.247.34:4747 · AUTHORITATIVE</text>
+            <text class="arch-txt" x="348" y="90">• AXIONDB2 (AES-256-GCM + HKDF + AAD)</text>
+            <text class="arch-txt" x="348" y="109">• Argon2id keywrap.json + RAM mlock</text>
+            <text class="arch-txt" x="348" y="128">• 412 items · 404 logins · 3 SSH keys</text>
+            <text class="arch-txt" x="348" y="147">• HMAC audit.jsonl (RLIMIT_CORE=0)</text>
+            <text class="arch-txt" x="348" y="174">Zero-Secret Redaction Firewall:</text>
+            <text class="arch-txt" x="348" y="191">Strips passwords, TOTP, CVVs, private keys,</text>
+            <text class="arch-txt" x="348" y="208">seeds &amp; notes; queues PendingActions</text>
+            <text class="arch-txt" x="348" y="225">(10m TTL) for human Approve / Dismiss</text>
+            <text class="arch-txt" x="348" y="246">Optional iCloud AXIONSY2 mirror</text>
+
+            <!-- Connection Mac mini <-> Amaterasu -->
+            <path class="arch-line-i" d="M 600 132 L 664 132" marker-end="url(#arrow-i)" marker-start="url(#arrow-i)"/>
+            <text class="arch-lbl" x="632" y="106" text-anchor="middle">HTTP /api/chat</text>
+            <text class="arch-lbl" x="632" y="120" text-anchor="middle">Tailscale IP</text>
+            <text class="arch-lbl" x="632" y="152" text-anchor="middle">No Secrets</text>
+
+            <!-- Windows RTX 4090 Node -->
+            <rect class="arch-box-ai" x="668" y="26" width="236" height="222" rx="14"/>
+            <text class="arch-title" x="684" y="54">Windows PC · Amaterasu</text>
+            <text class="arch-sub-i" x="684" y="72">100.109.107.16:11434 · RTX 4090</text>
+            <text class="arch-txt" x="684" y="98">• Ollama 0.40.11 (OLLAMA_NO_CLOUD=1)</text>
+            <text class="arch-txt" x="684" y="117">• gemma4:12b-it-qat (7.15 GB · ~56 t/s)</text>
+            <text class="arch-txt" x="684" y="136">• gemma4:26b (18.6 GB available)</text>
+            <text class="arch-txt" x="684" y="155">• Flash Attn + q8_0 KV Cache</text>
+            <text class="arch-txt" x="684" y="182">Firewall: Inbound TCP 11434</text>
+            <text class="arch-txt" x="684" y="199">restricted to 100.64.0.0/10 only</text>
+            <text class="arch-txt" x="684" y="226">Scheduled Task: Auto-start logon/boot</text>
+
+            <!-- iPhone companion strip -->
+            <path class="arch-line-d" d="M 466 260 L 466 286"/>
+            <rect class="arch-box" x="284" y="286" width="364" height="36" rx="10"/>
+            <text class="arch-txt" x="466" y="309" text-anchor="middle">iPhone Izanagi (100.108.253.94) · AxionIOS + AxionAutoFill + Widgets · Direct Tailscale Sync</text>
+          </svg>
+        </div>
+        <div class="arch-key">
+          <div><b>Zero Local Storage on MacBook</b><span>Neither <code>~/.axion/</code> nor Flux holds vault blobs or keys locally; unlocking live in Axion or Flux opens Mac mini's RAM over signed Tailscale RPC.</span></div>
+          <div><b>Touch ID Split Enforcement</b><span>SSH private keys stay inside Mac mini RAM; MacBook's <code>agent.sock</code> prompts <code>axion-touchid</code> locally before sending <code>SshAgentSign</code>.</span></div>
+          <div><b>Approval-Gated Mutations</b><span>Gemma 4 can read 7 redacted <code>axion://</code> resources and 8 read-only tools, but all 4 write tools emit pending approval cards — password rotations generate secrets locally on mini.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RUN ORDER / PLAN -->
+    <section class="part" id="plan" aria-labelledby="plan-h">
+      <div class="plan-head">
+        <div class="part-head">
+          <span class="eyebrow kicker">Plan</span>
+          <h2 class="display" id="plan-h">Run order</h2>
+          <p>Phases 1 and 2 are shipped and verified on both Macs and Windows. Phase 3 covers the 4 live hand checks remaining on your devices, followed by Phase 4 (v0.4 backlog).</p>
+        </div>
+        <div class="progress" aria-live="polite">
+          <div class="label"><span id="progress-text">— done</span><span id="sync" class="sync">Loading…</span></div>
+          <div class="track"><i class="p-done" id="bar-done" style="width:0%"></i><i class="p-doing" id="bar-doing" style="width:0%"></i></div>
+        </div>
+      </div>
+      <div class="sizes">
+        <span><b>S</b> an hour or two</span>
+        <span><b>M</b> about a session</span>
+        <span><b>L</b> several sessions</span>
+        <span>Click any step's status dropdown to update; saved locally in your browser.</span>
+      </div>
+      <div class="plan-tools" role="toolbar" aria-label="Filter plan steps">
+        <button type="button" class="filter-btn active" data-filter="all">All steps</button>
+        <button type="button" class="filter-btn" data-filter="todo">Next / To do</button>
+        <button type="button" class="filter-btn" data-filter="doing">In progress</button>
+        <button type="button" class="filter-btn" data-filter="done">Done</button>
+        <button type="button" class="reset-btn" id="plan-reset" title="Restore snapshot from build 447ea36">Reset to snapshot</button>
+      </div>
+      <div id="phases"></div>
+      <p class="plan-foot">Grounded in commit history through <code>447ea36</code> (Axion) &amp; <code>73e3e2c</code> (Flux) and live 22 Nov verification across <code>Tsukuyomi</code>, <code>Kagutsuchi</code>, and <code>Amaterasu</code>.</p>
+    </section>
+
+    <!-- AI CAPABILITIES EXPLORER -->
+    <section class="part" id="capabilities" aria-labelledby="cap-h">
+      <div class="part-head">
+        <span class="eyebrow kicker">Axion AI · 26 Defined Capabilities</span>
+        <h2 class="display" id="cap-h">Tools, Resources &amp; Prompt Playbooks</h2>
+        <p>Every capability exposed by <code>crates/axiond/src/ai.rs</code> to Gemma 4, <code>AssistantView</code>, and <code>axion ai</code> CLI.</p>
+      </div>
+      <div class="cap-controls">
+        <input class="search" id="cap-search" type="search" placeholder="Filter tools, axion:// URIs, playbooks…" aria-label="Filter AI capabilities" autocomplete="off" spellcheck="false">
+        <button type="button" class="filter-btn active" data-cap="all">All (26)</button>
+        <button type="button" class="filter-btn" data-cap="tool">Tools (12)</button>
+        <button type="button" class="filter-btn" data-cap="resource">Resources (7)</button>
+        <button type="button" class="filter-btn" data-cap="prompt">Playbooks (7)</button>
+        <span class="count-note" id="cap-count">26 shown</span>
+      </div>
+      <div class="cap-grid" id="cap-grid"></div>
+      <p class="empty" id="cap-empty" hidden>No AI capability matches that filter.</p>
+    </section>
+
+    <!-- SHIPPED -->
+    <section class="part" id="shipped" aria-labelledby="shipped-h">
+      <div class="part-head">
+        <span class="eyebrow kicker">Shipped</span>
+        <h2 class="display" id="shipped-h">Build History (All 10 Commits)</h2>
+        <p>Every commit landed on Axion <code>origin/main</code> plus companion Flux bridge builds, newest within each milestone.</p>
+      </div>
+      <div class="days">
+        <div class="day paper">
+          <span class="legend">Core Vault &amp; Ecosystem</span>
+          <h3>Foundation &amp; Apple <span>Commits 1–6</span></h3>
+          <ul>
+            <li><code>35182be</code><span>Initial Axion vault, Flux bridge, and Mac mini ↔ MacBook encrypted sync</span></li>
+            <li><code>0b5dae0</code><span>Preserve distinct passwords per host+username on Flux import dedupe</span></li>
+            <li><code>687fa60</code><span>Pass 2 hardening: AXIONDB2/HKDF-AAD, mlock, HMAC Tailscale sync, audit chain, Keychain &amp; capture shield</span></li>
+            <li><code>08b95b4</code><span>v0.3.0: Built-in SSH agent w/ Touch ID, encrypted attachments, iOS Companion + AutoFill</span></li>
+            <li><code>917c442</code><span>Obsidian Bento Home Pages for macOS &amp; iOS + password-mode deploy hardening</span></li>
+            <li><code>84cd853</code><span>iOS ATS Tailscale allowance + strict CGNAT/loopback host validation in AxionPeerSync</span></li>
+          </ul>
+        </div>
+
+        <div class="day paper">
+          <span class="legend">AutoFill, Widgets &amp; Thin Client</span>
+          <h3>Mesh &amp; Zero-Local <span>Commits 7–9 + Flux</span></h3>
+          <ul>
+            <li><code>bb42b8b</code><span>iOS AutoFill entitlement &amp; team-prefixed shared App Group Keychain store</span></li>
+            <li><code>06dc8c4</code><span>Obsidian WidgetKit suite for iOS (Home + Lock Screen) &amp; macOS + <code>axion://</code> deep-links</span></li>
+            <li><code>2545885</code><span>Authoritative Mac mini vault server + <code>axiond --remote</code> zero-local-storage thin-client proxy + <code>setup-thin-client.sh</code></span></li>
+            <li><code>73e3e2c</code><span><i>Flux repo:</i> Zero-local <code>axion_only()</code> vault mode bypassing local key.bin/Keychain</span></li>
+          </ul>
+        </div>
+
+        <div class="day paper">
+          <span class="legend">Local Gemma 4 Assistant</span>
+          <h3>Amaterasu + MCP Engine <span>Commit 10</span></h3>
+          <ul>
+            <li><code>447ea36</code><span>Tailscale-only Ollama client (<code>100.109.107.16:11434</code>) + Zero-Secret Redaction Engine + 12 tools, 7 resources, 7 playbooks + <code>axion ai</code> CLI + native <code>AssistantView</code></span></li>
+            <li><code>Windows</code><span>Scheduled task &amp; CGNAT firewall rule on Amaterasu serving <code>gemma4:12b-it-qat</code> &amp; <code>gemma4:26b</code> in RTX 4090 VRAM</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- GUIDE -->
+    <section class="part" id="guide" aria-labelledby="guide-h">
+      <div class="part-head">
+        <span class="eyebrow kicker">Guide</span>
+        <h2 class="display" id="guide-h">Operating Axion Across Your Mesh</h2>
+        <p>How daily unlocking, Flux integration, SSH signing, and local Gemma 4 AI work together.</p>
+      </div>
+      <ol class="start">
+        <li class="paper"><b>Unlock once on MacBook</b><p>Open <code>Axion.app</code> (or unlock in Flux Passwords). Your master password unwraps Mac mini's key in RAM via HMAC-signed Tailscale RPC.</p></li>
+        <li class="paper"><b>Browse in Flux</b><p>Flux detects zero local <code>vault.bin</code> and active <code>~/.axion/axiond.sock</code>, serving autofill, reveal &amp; live TOTP directly from Mac mini.</p></li>
+        <li class="paper"><b>Ask Gemma 4 (<kbd>⌘I</kbd>)</b><p>Pick a playbook or ask in <code>Axion AI</code>. Metadata is redacted inside <code>axiond</code>; mutations show an interactive approval card.</p></li>
+        <li class="paper"><b>Sign SSH with Touch ID</b><p>Set <code>SSH_AUTH_SOCK=~/.axion/agent.sock</code>. MacBook verifies Touch ID locally while private keys stay inside Mac mini RAM.</p></li>
+      </ol>
+
+      <div class="gcards">
+        <div class="gcard paper">
+          <h3>Thin-Client Security Guarantees</h3>
+          <ul>
+            <li><b>Zero secrets on MacBook disk</b>: <code>vault.bin</code>, <code>keywrap.json</code>, <code>key.bin</code>, and Keychain vault keys were shredded and remain absent.</li>
+            <li><b>Peer auth &amp; replay defense</b>: Every RPC over Tailscale carries a 64-char HMAC-SHA256 signature, ±60s timestamp check, and 120s nonce anti-replay cache.</li>
+            <li><b>Fail-closed restarts</b>: Restarting <code>mini</code> locks its vault in RAM automatically until unlocked again; core dumps are disabled (<code>RLIMIT_CORE=0</code>).</li>
+          </ul>
+        </div>
+        <div class="gcard paper">
+          <h3>Gemma 4 Privacy &amp; Model Choice</h3>
+          <ul>
+            <li><b>Default <code>gemma4:12b-it-qat</code></b>: Fits 100% inside the RTX 4090's free VRAM (~56.3 tok/s measured), keeping multi-round tool calls snappy (~4s end-to-end).</li>
+            <li><b>Optional <code>gemma4:26b</code></b>: Available in the header picker or <code>--model gemma4:26b</code>; partially spills onto CPU when ~5.5 GB desktop VRAM is busy.</li>
+            <li><b>Zero-Secret Boundary</b>: Raw secrets, TOTP URIs, private keys, CVVs, recovery seeds, and item notes (unless opted in) never enter prompt context.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="part-head">
+        <h3 class="display" style="font-size:21px">Where Axion Keeps Things</h3>
+        <p>Exact file footprint across all four machines after thin-client and AI setup.</p>
+      </div>
+      <div class="paper table-card">
+        <table>
+          <thead><tr><th>Node / Path</th><th>Contents &amp; Mode</th></tr></thead>
+          <tbody>
+            <tr><td>Mac mini · <code>~/.axion/</code></td><td>Authoritative <code>vault.bin</code> (<code>AXIONDB2</code>), <code>keywrap.json</code> (Argon2id), <code>meta.json</code> (incl. AI config), <code>sync.json</code>, <code>audit.jsonl</code>, <code>backups/</code> (<code>0600</code>).</td></tr>
+            <tr><td>Mac mini · iCloud Drive</td><td>Optional encrypted <code>AXIONSY2</code> mirror (<code>icloud_mirror</code> currently <code>true</code> — toggle off in Sync &amp; Flux if unwanted on MacBook).</td></tr>
+            <tr><td>MacBook · <code>~/.axion/</code></td><td>Only <code>bin/</code>, <code>sync.json</code> (<code>remote_url</code> + shared <code>sync_token</code>), <code>axiond.sock</code>, <code>agent.sock</code>, <code>axiond.log</code>. Zero vault or key files.</td></tr>
+            <tr><td>MacBook · Flux Vault Dir</td><td><code>~/Library/Application Support/dev.flux.browser/vault/</code> is empty (zero <code>vault.bin</code>, zero <code>key.bin</code>).</td></tr>
+            <tr><td>Windows · <code>.ollama/</code></td><td><code>serve-tailscale.ps1</code>, local GGUF/Safetensors models in <code>models\</code>, logs in <code>tailscale-server*.log</code>. Listening strictly on <code>100.109.107.16:11434</code>.</td></tr>
+            <tr><td>iPhone · App Group Keychain</td><td>Encrypted local mirror synced over Tailscale using paired <code>PairingBundle</code> QR credentials + Face ID lock.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- CHEATSHEET -->
+    <section class="part" id="cheatsheet" aria-labelledby="cheat-h">
+      <div class="part-head">
+        <span class="eyebrow kicker">Cheatsheet</span>
+        <h2 class="display" id="cheat-h">Shortcuts, CLI &amp; Deploy Commands</h2>
+        <p>Filter keys, CLI flags, AI commands, and maintenance scripts.</p>
+      </div>
+      <div class="cap-controls">
+        <input class="search" id="cheat-filter" type="search" placeholder="Filter: try “⌘I”, “ai”, or “ssh”" aria-label="Filter cheatsheet" autocomplete="off" spellcheck="false">
+        <span class="count-note" id="cheat-count" aria-live="polite"></span>
+      </div>
+      <p class="empty" id="cheat-empty" hidden>No shortcut or command matches.</p>
+      <div class="cheat-grid" id="cheat-grid"></div>
+    </section>
+
+  </div>
+</main>
+
+<script>
+(() => {
+  // ── Theme toggle ──
+  const root = document.documentElement;
+  const themeBtn = document.getElementById("theme-toggle");
+  const savedTheme = (() => { try { return localStorage.getItem("axion-doc-theme"); } catch (_) { return null; } })();
+  if (savedTheme === "light" || savedTheme === "dark") root.dataset.theme = savedTheme;
+  function syncThemeBtn() {
+    const isLight = root.dataset.theme === "light" || (!root.dataset.theme && window.matchMedia("(prefers-color-scheme: light)").matches);
+    themeBtn.textContent = isLight ? "Dark mode" : "Light mode";
+  }
+  syncThemeBtn();
+  themeBtn.addEventListener("click", () => {
+    const curLight = root.dataset.theme === "light" || (!root.dataset.theme && window.matchMedia("(prefers-color-scheme: light)").matches);
+    const next = curLight ? "dark" : "light";
+    root.dataset.theme = next;
+    try { localStorage.setItem("axion-doc-theme", next); } catch (_) {}
+    syncThemeBtn();
+  });
+
+  // ── Plan Data ──
+  const PHASES = [
+    {
+      title: "Phase 1 · Core Vault, Hardening & Apple Ecosystem",
+      sub: "AXIONDB2 crypto, SSH agent, iOS Companion + AutoFill, Obsidian UI & WidgetKit",
+      steps: [
+        {
+          id: "p1-core", size: "L", title: "AXIONDB2 vault engine, Argon2id, mlock, HMAC sync & Flux bridge",
+          why: "Built the Rust core workspace (axion-vault, axion-proto, axiond, axion-cli) with HKDF domain separation, Argon2id keywrap, memory-pinned keys, hash-chained audit logs, and bidirectional Flux browser integration.",
+          covers: ["35182be -> 687fa60", "8 axion_vault cryptographic & sync unit tests", "Capture shield, clipboard auto-clear & brute-force backoff"],
+          done: "all crypto, storage & Flux bridge tests pass on both Macs",
+          tags: ["crates/*", "687fa60"]
+        },
+        {
+          id: "p1-ssh-att", size: "M", title: "Built-in SSH agent with Touch ID & encrypted attachments",
+          why: "Added Ed25519/RSA/ECDSA signing over ~/.axion/agent.sock gated by native axion-touchid, plus HKDF-isolated encrypted document attachments inside AXIONDB2.",
+          covers: ["08b95b4", "Imported 3 SSH keys into vault", "Attachments survive LWW multi-Mac sync"],
+          done: "ssh-add -L and attachment roundtrips pass cleanly",
+          tags: ["ssh_agent.rs", "08b95b4"]
+        },
+        {
+          id: "p1-ios-ui", size: "L", title: "iOS Companion, AutoFill Extension, Obsidian Home & WidgetKit suite",
+          why: "Built AxionKit, AxionIOS, AxionAutoFill, and Obsidian Bento Home views & WidgetKit extensions for both iOS and macOS, fixing ATS Tailscale loading and shared App Group entitlements.",
+          covers: ["917c442 -> 06dc8c4", "Installed live on iPhone Izanagi & both Macs", "axion:// widget deep-links wired to Mac & iOS models"],
+          done: "Home screen, Lock Screen widgets & AutoFill live on Izanagi",
+          tags: ["apps/*", "06dc8c4"]
+        }
+      ]
+    },
+    {
+      title: "Phase 2 · Zero-Local Thin Client & Local Gemma 4 AI",
+      sub: "Authoritative Mac mini server, zero-local MacBook/Flux, and Tailscale RTX 4090 assistant",
+      steps: [
+        {
+          id: "p2-thin", size: "M", title: "Authoritative Mac mini server & zero-local MacBook/Flux thin client",
+          why: "Moved the sole AXIONDB2 vault onto Mac mini (100.97.247.34:4747), added HMAC-signed /v1/rpc proxy + stateless SSH signing in axiond, updated Flux's axion_only() mode, and shredded all local MacBook keys & vault blobs.",
+          covers: ["2545885 (Axion) + 73e3e2c (Flux)", "Automated idempotent setup-thin-client.sh", "Verified empty MacBook Keychain & Flux vault dir + 401/replay checks"],
+          done: "MacBook holds zero credentials on disk and Flux/Axion operate live against mini",
+          tags: ["proxy.rs", "2545885", "73e3e2c"]
+        },
+        {
+          id: "p2-ai-win", size: "S", title: "Serve Gemma 4 over Tailscale on Windows RTX 4090 (Amaterasu)",
+          why: "Configured Ollama 0.40.11 via Scheduled Task + Windows Firewall restricted strictly to Tailscale CGNAT (100.64.0.0/10) with OLLAMA_NO_CLOUD=1 and flash attention.",
+          covers: ["C:\\Users\\Razeen\\.ollama\\serve-tailscale.ps1 on 100.109.107.16:11434", "Benchmark: gemma4:12b-it-qat (~56.3 tok/s VRAM) + gemma4:26b verified"],
+          done: "MacBook & Mac mini both reach /api/tags and native tool_calls work",
+          tags: ["amaterasu", "Ollama 0.40.11"]
+        },
+        {
+          id: "p2-ai-axion", size: "L", title: "Zero-secret MCP capability engine, axion ai CLI & AssistantView UI",
+          why: "Built 12 tools, 7 axion:// resources, 7 prompt playbooks, Tailscale-only endpoint firewall, secret redactor, approval-gated mutations, axion ai CLI commands, and native Obsidian AssistantView.",
+          covers: ["447ea36", "14/14 Rust tests + 3/3 AxionKitTests pass", "Live end-to-end axion ai ask + red-team 1.1.1.1 rejection verified"],
+          done: "Gemma 4 executes real vault tools cleanly with zero secrets leaving axiond",
+          tags: ["ai.rs", "AssistantView.swift", "447ea36"]
+        }
+      ]
+    },
+    {
+      title: "Phase 3 · Live Hand Checks (MacBook, Flux, iPhone & SSH)",
+      sub: "End-to-end checks requiring your master password unlock or physical device confirmation",
+      steps: [
+        {
+          id: "p3-unlock-flux", size: "S", you: true,
+          title: "Unlock MacBook & verify Flux zero-local autofill/save roundtrip",
+          why: "Mac mini's axiond restarted during the latest deploy so the vault starts locked; automated checks intentionally never hardcode your master password.",
+          covers: ["Unlock in Axion.app (or Flux Passwords) with your master password", "Open a saved site in Flux.app and verify autofill, TOTP & saving a test login persist to Mac mini with zero MacBook files created"],
+          done: "Flux lists all 404 logins, autofills cleanly, and MacBook ~/.axion remains thin",
+          tags: ["hand check", "Flux.app"]
+        },
+        {
+          id: "p3-ai-live", size: "S", you: true,
+          title: "Run Axion AI playbooks on unlocked 412-item vault & test approval cards",
+          why: "With vault unlocked, exercise Security Triage, Duplicate Cleanup & Tag Organizer against real redacted items and approve one tag update or rotation proposal.",
+          covers: ["Open Axion AI (⌘I) -> run Security Posture & Remediation Plan", "Inspect Tool Execution Trace + test Approve & Apply on a low-risk tag change", "Try gemma4:26b vs gemma4:12b-it-qat speed in the Model Picker"],
+          done: "playbook returns grounded findings and approval card mutates mini + refreshes UI",
+          tags: ["hand check", "Axion AI"]
+        },
+        {
+          id: "p3-ios-icloud", size: "S", you: true,
+          title: "Re-pair iPhone Izanagi to Mac mini & decide on iCloud Mirror",
+          why: "Mac mini is now the standalone authoritative vault server, and still has icloud_mirror enabled (which syncs an encrypted AXIONSY2 blob via iCloud Drive to MacBook).",
+          covers: ["In Axion -> Sync & Flux, scan pairing QR from MacBook/mini on Izanagi so it targets 100.97.247.34:4747 directly", "Optionally toggle Mirror encrypted bundle to iCloud Drive OFF for absolute zero-blob MacBook hygiene"],
+          done: "Izanagi syncs directly with Mac mini and your iCloud preference is set",
+          tags: ["decision", "Izanagi"]
+        },
+        {
+          id: "p3-ssh-sign", size: "S", you: true,
+          title: "Install ~/.ssh/config IdentityAgent & test remote SSH signing + Touch ID",
+          why: "~/.axion/agent.sock lists all 3 Ed25519 keys from Mac mini, while ~/.ssh/config is currently left untouched (`not configured`).",
+          covers: ["Run ~/.axion/bin/axion ssh-agent install-config (or set IdentityAgent ~/.axion/agent.sock)", "Run ssh mini true or git ls-remote and approve the local Touch ID prompt"],
+          done: "SSH auth succeeds with Touch ID while private keys stay inside Mac mini RAM",
+          tags: ["hand check", "SSH Agent"]
+        }
+      ]
+    },
+    {
+      title: "Phase 4 · v0.4 Roadmap & Polish",
+      sub: "Next enhancements once Phase 3 hand checks are settled",
+      steps: [
+        {
+          id: "p4-ai-stream", size: "M",
+          title: "Streaming tokens in AssistantView & axion ai ask + locked-vault hint polish",
+          why: "Currently Ollama uses stream: false (fast at ~4s on 12B, slower on 26B); also gemma4:12b-it-qat paused conservatively when seeing 'Vault state: LOCKED' even for unlocked-safe audit queries.",
+          covers: ["NDJSON streaming reader in crates/axiond/src/ai.rs + incremental RPC/UI updates", "Clarify system prompt so locked mode answers security/posture & audit queries cleanly without hesitating", "Add per-tool confirmation preferences and custom prompt args sheet in AssistantView"],
+          done: "tokens stream live into chat bubbles and locked queries always answer posture questions",
+          tags: ["ai.rs", "AssistantView.swift"]
+        },
+        {
+          id: "p4-ios-ai", size: "M",
+          title: "Axion AI tab in iOS Companion app (AxionIOS)",
+          why: "AxionIOS already connects over Tailscale with AxionPeerSync; adding HMAC-signed /v1/rpc AI chat lets you query your vault assistant from iPhone Izanagi.",
+          covers: ["Extend AxionPeerSync with signed POST /v1/rpc AI calls", "SwiftUI iOS Assistant view reusing AxionKit Ai* models", "Deploy to Izanagi via devicectl"],
+          done: "AxionIOS chats with Gemma 4 via Mac mini over Tailscale",
+          tags: ["apps/iOS", "AxionKit"]
+        },
+        {
+          id: "p4-passkeys", size: "L",
+          title: "Passkeys (WebAuthn / FIDO2) storage + Flux & ASAuthorization integration",
+          why: "Add native passkey credential items (RP ID, credential ID, COSE/P-256 private key) inside AXIONDB2 and surface them to Flux & iOS AutoFill.",
+          covers: ["New ItemPayload::Passkey variant in axion-vault with HKDF-protected keypair", "ASAccountAuthenticationModification / passkey provider in AxionAutoFill", "WebAuthn bridge hooks in Flux"],
+          done: "passkeys sync across mini/MacBook/iOS and sign browser challenges",
+          tags: ["axion-vault", "AxionAutoFill"]
+        },
+        {
+          id: "p4-backup", size: "S",
+          title: "Printable Emergency Kit PDF & launchd encrypted Mac mini backup rotation",
+          why: "Single-server architecture makes off-server recovery essential if Mac mini hardware fails while MacBook holds zero local copies.",
+          covers: ["Generate printable offline recovery card (vault ID + Argon2id verification + encrypted export instructions)", "Scheduled launchd job writing rolling AXIONVT1 encrypted snapshots to external/removable media"],
+          done: "automated snapshots rotate cleanly and restore test succeeds",
+          tags: ["recovery", "mini"]
+        }
+      ]
+    }
+  ];
+
+  const DEFAULT_STATUSES = {
+    "p1-core": { state: "done", at: "2026-11-21T09:20:00+11:00" },
+    "p1-ssh-att": { state: "done", at: "2026-11-21T13:50:00+11:00" },
+    "p1-ios-ui": { state: "done", at: "2026-11-21T15:00:00+11:00" },
+    "p2-thin": { state: "done", at: "2026-11-22T20:29:00+11:00" },
+    "p2-ai-win": { state: "done", at: "2026-11-22T20:41:00+11:00" },
+    "p2-ai-axion": { state: "done", at: "2026-11-22T20:53:00+11:00" },
+    "p3-unlock-flux": { state: "todo" },
+    "p3-ai-live": { state: "todo" },
+    "p3-ios-icloud": { state: "todo" },
+    "p3-ssh-sign": { state: "todo" },
+    "p4-ai-stream": { state: "todo" },
+    "p4-ios-ai": { state: "todo" },
+    "p4-passkeys": { state: "todo" },
+    "p4-backup": { state: "todo" }
+  };
+
+  const STORAGE_KEY = "axion-status-plan-v1";
+  const LABEL = { todo: "To do", doing: "In progress", done: "Done", skipped: "Skipped" };
+  const statuses = {};
+  let activeFilter = "all";
+  let storageOk = false;
+
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+
+  function loadStatuses() {
+    for (const k of Object.keys(statuses)) delete statuses[k];
+    for (const [k, v] of Object.entries(DEFAULT_STATUSES)) {
+      if (v && LABEL[v.state]) statuses[k] = { ...v };
+    }
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      storageOk = true;
+      if (raw) {
+        const saved = JSON.parse(raw);
+        for (const [k, v] of Object.entries(saved)) {
+          if (v && LABEL[v.state]) statuses[k] = v;
+        }
+      }
+    } catch (_) {
+      storageOk = false;
+    }
+  }
+
+  function saveStatuses() {
+    if (!storageOk) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(statuses));
+    } catch (_) {
+      storageOk = false;
+    }
+  }
+
+  function setStatus(id, state) {
+    statuses[id] = { state, at: new Date().toISOString() };
+    saveStatuses();
+    renderPlan();
+  }
+
+  const ALL_STEPS = PHASES.flatMap(p => p.steps);
+
+  function renderPlan() {
+    const host = document.getElementById("phases");
+    host.textContent = "";
+    const firstOpen = ALL_STEPS.find(s => !["done", "skipped"].includes((statuses[s.id] || {}).state));
+    let n = 0;
+
+    for (const phase of PHASES) {
+      const visibleSteps = [];
+      for (const s of phase.steps) {
+        n += 1;
+        const st = (statuses[s.id] || {}).state || "todo";
+        const match =
+          activeFilter === "all" ||
+          (activeFilter === "todo" && st === "todo") ||
+          (activeFilter === "doing" && st === "doing") ||
+          (activeFilter === "done" && (st === "done" || st === "skipped"));
+        if (match) visibleSteps.push({ s, st, num: n });
+      }
+      if (!visibleSteps.length) continue;
+
+      const sec = el("section", "phase");
+      const head = el("div", "phase-head");
+      head.append(el("h3", null, phase.title), el("span", "phase-sub", phase.sub));
+      const finishedInPhase = phase.steps.filter(s => ["done", "skipped"].includes((statuses[s.id] || {}).state)).length;
+      head.append(el("span", "phase-count tab-num", `${finishedInPhase} of ${phase.steps.length} done`));
+      sec.append(head);
+
+      const list = el("div", "steps");
+      for (const { s, st, num } of visibleSteps) {
+        const card = el(
+          "article",
+          "step paper" +
+            (s === firstOpen ? " is-next" : "") +
+            (st === "done" ? " is-done" : "") +
+            (st === "skipped" ? " is-skipped" : "")
+        );
+        card.id = "step-" + s.id;
+        card.append(el("span", "legend", `Step ${num}`));
+
+        const body = el("div", "step-body");
+        const row = el("div", "title-row");
+        row.append(el("span", "title", s.title));
+        if (s === firstOpen) row.append(el("span", "next-tag", "Next"));
+        body.append(row, el("p", "why", s.why));
+
+        const ul = el("ul", "covers");
+        for (const c of s.covers) ul.append(el("li", null, c));
+        body.append(ul);
+
+        const done = el("p", "done-when");
+        done.append(el("b", null, "Done when "), document.createTextNode(s.done + "."));
+        body.append(done);
+
+        const meta = el("div", "meta");
+        meta.append(el("span", "tag", s.size));
+        if (s.you) meta.append(el("span", "tag you", "Needs you"));
+        for (const t of s.tags) meta.append(el("span", "tag", t));
+        body.append(meta);
+
+        const ctl = el("div", "ctl");
+        ctl.append(el("span", "state s-" + st, LABEL[st]));
+        const label = el("label", null, "Status");
+        const selId = "sel-" + s.id;
+        label.htmlFor = selId;
+        const sel = el("select");
+        sel.id = selId;
+        for (const k of Object.keys(LABEL)) {
+          const opt = el("option", null, LABEL[k]);
+          opt.value = k;
+          if (k === st) opt.selected = true;
+          sel.append(opt);
+        }
+        sel.addEventListener("change", () => setStatus(s.id, sel.value));
+        ctl.append(label, sel);
+
+        const at = (statuses[s.id] || {}).at;
+        if (at) {
+          const dt = el("time", null, "Updated " + new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" }));
+          dt.dateTime = at;
+          ctl.append(dt);
+        }
+
+        card.append(body, ctl);
+        list.append(card);
+      }
+      sec.append(list);
+      host.append(sec);
+    }
+
+    const doneCount = ALL_STEPS.filter(s => ["done", "skipped"].includes((statuses[s.id] || {}).state)).length;
+    const doingCount = ALL_STEPS.filter(s => (statuses[s.id] || {}).state === "doing").length;
+    document.getElementById("progress-text").textContent = `${doneCount} of ${ALL_STEPS.length} done`;
+    document.getElementById("bar-done").style.width = (100 * doneCount / ALL_STEPS.length) + "%";
+    document.getElementById("bar-doing").style.width = (100 * doingCount / ALL_STEPS.length) + "%";
+  }
+
+  for (const btn of document.querySelectorAll(".plan-tools .filter-btn")) {
+    btn.addEventListener("click", () => {
+      activeFilter = btn.dataset.filter;
+      for (const b of document.querySelectorAll(".plan-tools .filter-btn")) {
+        b.classList.toggle("active", b === btn);
+      }
+      renderPlan();
+    });
+  }
+
+  document.getElementById("plan-reset").addEventListener("click", () => {
+    try { window.localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+    loadStatuses();
+    renderPlan();
+  });
+
+  loadStatuses();
+  renderPlan();
+  document.getElementById("sync").textContent = storageOk
+    ? "Edits saved in localStorage (axion-status-plan-v1)"
+    : "Session-only edits";
+
+  // ── AI Capabilities Catalog (exact parity with crates/axiond/src/ai.rs) ──
+  const CAPS = [
+    // 12 Tools
+    { kind: "tool", name: "read_resource", badge: "Read-only", pill: "ok", cat: "Resources", desc: "Read a structured axion:// resource URI (vault/overview, health/report, security/posture, audit/recent, ssh/inventory, tags/taxonomy, flux/bridge).", detail: "params: uri" },
+    { kind: "tool", name: "search_vault", badge: "Read-only", pill: "ok", cat: "Vault Read", desc: "Search active vault items by title, username, host, URL, provider, or tag. Returns redacted metadata only.", detail: "params: query, kind?, tag?, limit?" },
+    { kind: "tool", name: "get_item_metadata", badge: "Read-only", pill: "ok", cat: "Vault Read", desc: "Inspect full redacted metadata for a specific vault item ID (never exposes secrets).", detail: "params: item_id" },
+    { kind: "tool", name: "list_health_findings", badge: "Read-only", pill: "ok", cat: "Security Audit", desc: "Filter vault health findings by severity (critical, warning, info) and finding kind.", detail: "params: severity?, kind?, limit?" },
+    { kind: "tool", name: "find_duplicate_accounts", badge: "Read-only", pill: "ok", cat: "Hygiene", desc: "Detect multiple login items sharing the same domain+username or multiple items for the same domain.", detail: "params: domain?" },
+    { kind: "tool", name: "find_stale_or_untagged", badge: "Read-only", pill: "ok", cat: "Hygiene", desc: "Locate items missing tags or untouched past stale_days (default 180).", detail: "params: stale_days?, untagged_only?, kind?, limit?" },
+    { kind: "tool", name: "analyze_audit_log", badge: "Read-only", pill: "ok", cat: "Security Audit", desc: "Inspect recent tamper-evident HMAC audit chain entries with optional event filter.", detail: "params: limit?, event_filter?" },
+    { kind: "tool", name: "preview_password_policy", badge: "Read-only", pill: "ok", cat: "Crypto Utility", desc: "Compute entropy bits, score (0-100), and tier for a password or passphrase policy without storing secrets.", detail: "params: length?, symbols?, digits?, mode?" },
+    { kind: "tool", name: "propose_update_tags", badge: "Approval", pill: "warn", cat: "Approval Action", desc: "Propose adding or removing tags on a vault item; emits a 10-min TTL approval card.", detail: "params: item_id, add_tags?, remove_tags?, reason" },
+    { kind: "tool", name: "propose_update_metadata", badge: "Approval", pill: "warn", cat: "Approval Action", desc: "Propose updating non-secret title, URLs, favorite, or pinned state pending user approval.", detail: "params: item_id, title?, urls?, favorite?, pinned?, reason" },
+    { kind: "tool", name: "propose_rotate_password", badge: "Approval", pill: "warn", cat: "Approval Action", desc: "Propose CSPRNG password rotation executed locally inside AXIONDB2 on approval (secret never leaves daemon).", detail: "params: item_id, length?, symbols?, reason" },
+    { kind: "tool", name: "propose_trash_item", badge: "Approval", pill: "warn", cat: "Approval Action", desc: "Propose moving a duplicate or obsolete item to Trash (reversible; never purges).", detail: "params: item_id, reason" },
+    // 7 Resources
+    { kind: "resource", name: "axion://vault/overview", badge: "Resource", pill: "info", cat: "application/json", desc: "Category counts by ItemKind, trashed/pinned counts, TOTP login coverage %, health summary, and top tags (no secrets).", detail: "requires unlock" },
+    { kind: "resource", name: "axion://health/report", badge: "Resource", pill: "info", cat: "application/json", desc: "Health score (0-100) plus findings for weak/reused/old passwords, missing 2FA, and expiring items.", detail: "requires unlock" },
+    { kind: "resource", name: "axion://security/posture", badge: "Resource", pill: "info", cat: "application/json", desc: "Vault format, mlock state, Argon2id key protection, Tailscale binding, and AI Zero-Secret Boundary policy.", detail: "works even when locked" },
+    { kind: "resource", name: "axion://audit/recent", badge: "Resource", pill: "info", cat: "application/json", desc: "Latest 40 entries from the HMAC-SHA256 hash-chained security audit log with chain verification.", detail: "works even when locked" },
+    { kind: "resource", name: "axion://ssh/inventory", badge: "Resource", pill: "info", cat: "application/json", desc: "SSH agent settings plus active SSH key types, SHA-256 fingerprints & host aliases (no private keys).", detail: "public metadata only" },
+    { kind: "resource", name: "axion://tags/taxonomy", badge: "Resource", pill: "info", cat: "application/json", desc: "Tag frequency counts, untagged active item count, and Flux-synced login count.", detail: "requires unlock" },
+    { kind: "resource", name: "axion://flux/bridge", badge: "Resource", pill: "info", cat: "application/json", desc: "Flux socket/vault bridge detection and login synchronization counts.", detail: "works unlocked/locked" },
+    // 7 Playbooks
+    { kind: "prompt", name: "security-triage", badge: "Playbook", pill: "violet", cat: "Health + Posture", desc: "Audit weak/reused passwords, missing 2FA, and system hardening; propose up to 3 high-impact rotations.", detail: "attaches: health/report, security/posture" },
+    { kind: "prompt", name: "duplicate-cleanup", badge: "Playbook", pill: "violet", cat: "Hygiene", desc: "Scan for duplicate domain/username logins, compare recency & 2FA, and propose safe Trash cleanup.", detail: "attaches: vault/overview" },
+    { kind: "prompt", name: "auto-organize", badge: "Playbook", pill: "violet", cat: "Taxonomy", desc: "Inspect untagged items and current conventions, then propose consistent tag updates (arg: scope).", detail: "attaches: tags/taxonomy" },
+    { kind: "prompt", name: "ssh-audit", badge: "Playbook", pill: "violet", cat: "SSH Agent", desc: "Review Ed25519/RSA keys, Touch ID enforcement, host aliases, and recent SSH signing audit events.", detail: "attaches: ssh/inventory, audit/recent" },
+    { kind: "prompt", name: "audit-anomaly-scan", badge: "Playbook", pill: "violet", cat: "Audit Chain", desc: "Verify HMAC chain validity and flag unlock_fail, peer_sync_rejected, ssh_sign_denied, or blocked IPs.", detail: "attaches: audit/recent, security/posture" },
+    { kind: "prompt", name: "expiring-check", badge: "Playbook", pill: "violet", cat: "Lifecycle", desc: "Surface payment cards, IDs, and API keys nearing expiry alongside logins stale for >180 days.", detail: "attaches: health/report" },
+    { kind: "prompt", name: "autofill-fixer", badge: "Playbook", pill: "violet", cat: "Flux + iOS AutoFill", desc: "Find logins missing clean https:// URLs needed by Flux and iOS AutoFill and propose URL fixes.", detail: "attaches: flux/bridge, vault/overview" }
+  ];
+
+  let capKind = "all";
+  let capQuery = "";
+  const capGrid = document.getElementById("cap-grid");
+
+  function renderCaps() {
+    capGrid.textContent = "";
+    const q = capQuery.trim().toLowerCase();
+    let shown = 0;
+    for (const c of CAPS) {
+      if (capKind !== "all" && c.kind !== capKind) continue;
+      const hay = `${c.kind} ${c.name} ${c.cat} ${c.desc} ${c.detail}`.toLowerCase();
+      if (q && !hay.includes(q)) continue;
+      shown += 1;
+      const card = el("article", "cap-card paper");
+      const top = el("div", "cap-top");
+      top.append(el("span", "cap-name", c.name), el("span", "pill " + c.pill, c.badge));
+      card.append(top, el("p", "cap-desc", c.desc));
+      const foot = el("div", "cap-foot");
+      foot.append(el("span", "tag", c.cat), el("span", "tag", c.detail));
+      card.append(foot);
+      capGrid.append(card);
+    }
+    document.getElementById("cap-empty").hidden = shown > 0;
+    document.getElementById("cap-count").textContent = `${shown} of ${CAPS.length} shown`;
+  }
+
+  for (const btn of document.querySelectorAll("[data-cap]")) {
+    btn.addEventListener("click", () => {
+      capKind = btn.dataset.cap;
+      for (const b of document.querySelectorAll("[data-cap]")) b.classList.toggle("active", b === btn);
+      renderCaps();
+    });
+  }
+  document.getElementById("cap-search").addEventListener("input", e => {
+    capQuery = e.target.value;
+    renderCaps();
+  });
+  renderCaps();
+
+  // ── Cheatsheet ──
+  const CHEATS = [
+    ["Axion.app Shortcuts", [
+      [["⌘1", "⌘2"], "Jump to Home Dashboard or All Items"],
+      [["⌘K"], "Open Quick Jump Command Palette (secrets + Axion AI)"],
+      [["⌘I"], "Open Axion AI Assistant (Gemma 4 workspace)"],
+      [["⌘N"], "Create New Login item"],
+      [["⌘E"], "Edit selected item"],
+      [["⇧⌘C"], "Copy primary secret of selected item (auto-clears clipboard)"],
+      [["⇧⌘H", "⇧⌘G"], "Open Security Health Audit or Password/Passphrase Generator"],
+      [["⌘S", "⌘R"], "Trigger sync or reload daemon state"],
+      [["⌘L", "⌘,"], "Lock vault immediately or open Sync & Flux Bridge"]
+    ]],
+    ["Axion CLI (`~/.axion/bin/axion`)", [
+      ["axion status", "Show daemon state, storage mode (remote -> mini), sync & Flux status"],
+      ["axion security", "Show AXIONDB2, mlock, Peer HMAC, Tailscale-only & audit chain status"],
+      ["axion list [q]", "List active item metadata matching query (zero secrets printed)"],
+      ["axion totp <item>", "Print live RFC 6238 TOTP code + seconds remaining"],
+      ["axion ssh-agent status", "Show loaded SSH keys, socket path & Touch ID helper readiness"],
+      ["axion lock", "Lock Mac mini's vault in RAM and purge pending AI proposals"]
+    ]],
+    ["Axion AI CLI (`axion ai ...`)", [
+      ["axion ai status", "Check Amaterasu endpoint, latency, loaded models & privacy boundary"],
+      ["axion ai capabilities", "List all 12 tools, 7 axion:// resources & 7 prompt playbooks"],
+      ["axion ai resource <uri>", "Fetch redacted JSON for an axion:// resource URI"],
+      ["axion ai ask <text>", "Run Gemma 4 tool-calling chat (--model, --prompt, --resource, --think)"],
+      ["axion ai actions", "List pending human-in-the-loop mutation proposals"],
+      ["axion ai approve <id>", "Apply proposed tag/metadata/rotation change locally on mini"],
+      ["axion ai reject <id>", "Dismiss pending proposal cleanly and record to audit log"],
+      ["axion ai config ...", "Set --endpoint (Tailscale only), --model, --include-notes, --think"]
+    ]],
+    ["Deploy & Verification Scripts", [
+      ["./scripts/setup-thin-client.sh mini", "Build signed Axion + binaries, deploy to mini & preserve MacBook zero-local thin client"],
+      ["./scripts/install-local.sh", "Standalone local daemon installer (binds --listen; NOT for MacBook thin client)"],
+      ["./scripts/security-audit-test.sh", "Automated red-team & security check suite"],
+      ["cargo test --workspace", "Run all 14 Rust tests (axion_vault + axiond AI/SSH/peer)"],
+      ["cd apps/AxionKit && swift test", "Run AxionKitTests (pairing URI, RFC 6238 TOTP, AXIONSY2 envelope)"]
+    ]]
+  ];
+
+  function buildCheats() {
+    const grid = document.getElementById("cheat-grid");
+    for (const [name, rows] of CHEATS) {
+      const card = el("div", "cheat paper");
+      card.append(el("span", "legend", name));
+      const table = el("table");
+      const tb = el("tbody");
+      for (const [keys, what] of rows) {
+        const tr = el("tr");
+        const k = el("td", "k");
+        if (Array.isArray(keys)) for (const key of keys) k.append(el("kbd", null, key));
+        else k.append(el("code", null, keys));
+        tr.append(k, el("td", null, what));
+        tr.dataset.text = ((Array.isArray(keys) ? keys.join(" ") : keys) + " " + what + " " + name).toLowerCase();
+        tb.append(tr);
+      }
+      table.append(tb);
+      card.append(table);
+      grid.append(card);
+    }
+    filterCheats("");
+  }
+
+  function filterCheats(q) {
+    q = q.trim().toLowerCase();
+    let shown = 0;
+    for (const card of document.querySelectorAll(".cheat")) {
+      let any = false;
+      let last = null;
+      for (const tr of card.querySelectorAll("tr")) {
+        const hit = !q || tr.dataset.text.includes(q);
+        tr.hidden = !hit;
+        tr.classList.remove("lastv");
+        if (hit) { any = true; shown += 1; last = tr; }
+      }
+      if (last) last.classList.add("lastv");
+      card.hidden = !any;
+    }
+    document.getElementById("cheat-empty").hidden = shown > 0;
+    document.getElementById("cheat-count").textContent = q ? `${shown} match${shown === 1 ? "" : "es"}` : `${shown} entries`;
+  }
+
+  buildCheats();
+  document.getElementById("cheat-filter").addEventListener("input", e => filterCheats(e.target.value));
+
+  // ── Scroll-spy for top bar ──
+  const spyLinks = [...document.querySelectorAll(".sections a")];
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        for (const a of spyLinks) a.setAttribute("aria-current", String(a.dataset.spy === entry.target.id));
+      }
+    }
+  }, { rootMargin: "-36% 0px -56% 0px" });
+  for (const id of ["architecture", "plan", "capabilities", "shipped", "guide", "cheatsheet"]) {
+    const sec = document.getElementById(id);
+    if (sec) observer.observe(sec);
+  }
+})();
+</script>
+</body>
+</html>
