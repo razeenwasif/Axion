@@ -315,6 +315,18 @@
   .ctl time { font-size: 11.5px; color: var(--mute); }
   .plan-foot { color: var(--mute); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 14px; }
 
+  /* Backlog */
+  .bl-grid { columns: 2 440px; column-gap: 18px; }
+  .bl-cell { display: inline-block; width: 100%; vertical-align: top; break-inside: avoid; padding-top: 20px; }
+  .bl-group { padding: 22px 20px 10px; }
+  .bl-intro { font-size: 13px; color: var(--mute); padding-bottom: 8px; line-height: 1.5; }
+  .bl-list { display: grid; }
+  .bl-item { padding: 12px 0; border-top: 1px solid var(--line); display: grid; gap: 6px; min-width: 0; }
+  .bl-item.firstv { border-top: 0; }
+  .bl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 9px; }
+  .bl-head h5 { margin: 0; flex: 1 1 220px; font-size: 14.5px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; color: var(--ink); }
+  .bl-text { font-size: 13px; color: var(--dim); line-height: 1.5; overflow-wrap: anywhere; }
+
   /* AI Capabilities Explorer */
   .cap-controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
   .search { font: 500 14px var(--body); color: var(--ink); background: var(--paper-2); box-shadow: var(--well); border: 1px solid var(--line); border-radius: 999px; padding: 9px 16px; width: min(100%, 340px); }
@@ -382,6 +394,8 @@
     .progress { width: 100%; }
     td:first-child { white-space: normal; }
     .cheat td.k { white-space: normal; }
+    .bl-grid { columns: 1; }
+    .bl-group { padding: 20px 16px 12px; }
   }
   @media (prefers-reduced-motion: reduce) { .state.s-doing::before { animation: none; } }
   @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
@@ -403,6 +417,7 @@
     <div class="sections">
       <a href="#architecture" data-spy="architecture">Architecture</a>
       <a href="#plan" data-spy="plan">Plan</a>
+      <a href="#backlog" data-spy="backlog">Backlog</a>
       <a href="#capabilities" data-spy="capabilities">AI Capabilities</a>
       <a href="#shipped" data-spy="shipped">Shipped</a>
       <a href="#guide" data-spy="guide">Guide</a>
@@ -421,11 +436,11 @@
       <div class="hero-title">
         <h1 class="display">Axion Status <span class="amp">&amp;</span> Plan</h1>
       </div>
-      <p class="lede">Where the Axion ecosystem stands across Mac mini, MacBook, Windows RTX 4090, and iPhone <code>Izanagi</code> — architecture, build plan, live zero-secret Gemma 4 AI capabilities, operator guide, and command reference.</p>
+      <p class="lede">Where the Axion ecosystem stands across Mac mini, MacBook, Windows RTX 4090, and iPhone <code>Izanagi</code> — architecture, build plan, optional v0.4+ backlog, live zero-secret Gemma 4 AI capabilities, operator guide, and command reference.</p>
       <div class="facts">
-        <span>main <b class="mono">447ea36</b> (Neutrino)</span>
+        <span>main <b class="mono">5f84fd1</b> (Neutrino)</span>
         <span>Flux companion <b class="mono">73e3e2c</b></span>
-        <span><b class="tab-num">10</b> Axion commits</span>
+        <span><b class="tab-num">11</b> Axion commits</span>
         <span><b class="tab-num">10,967</b> LOC Rust (<b class="tab-num">4</b> crates)</span>
         <span><b class="tab-num">12,012</b> LOC Swift (<b class="tab-num">5</b> targets)</span>
         <span><b class="tab-num">799</b> LOC deploy scripts</span>
@@ -435,30 +450,30 @@
       <section class="vitals" aria-label="Vitals">
         <div class="vital paper">
           <span class="legend">Repo &amp; Companion</span>
-          <div class="head"><span class="big">Pushed</span><span class="pill ok">main · 447ea36</span></div>
-          <p>Axion pushed at <code>447ea36</code> to Neutrino <code>origin/main</code> and synced to <code>mini</code>. Companion Flux browser vault thin-client mode pushed at <code>73e3e2c</code> and installed on both Macs.</p>
-          <span class="when">22 Nov 20:53 · <a href="#shipped">Commit log</a></span>
+          <div class="head"><span class="big">Pushed</span><span class="pill ok">main · 5f84fd1</span></div>
+          <p>Axion pushed at <code>5f84fd1</code> (incl. <code>docs/status-and-plan.html</code>) to Neutrino <code>origin/main</code> and synced to <code>mini</code>. Companion Flux thin-client mode pushed at <code>73e3e2c</code> and installed on both Macs.</p>
+          <span class="when">22 Nov · <a href="#shipped">Commit log</a></span>
         </div>
 
         <div class="vital paper">
           <span class="legend">Tailscale 3-Node Mesh</span>
           <div class="head"><span class="big">Zero Local</span><span class="pill ok">Live Mesh</span></div>
-          <p>Mac mini (<code>100.97.247.34:4747</code>) holds the sole <code>AXIONDB2</code> vault (412 items, 404 logins, 3 SSH keys). MacBook (<code>100.123.2.114</code>) proxies all Axion, Flux &amp; SSH traffic with zero local secrets.</p>
+          <p>Mac mini (<code>100.97.247.34:4747</code>) holds the sole <code>AXIONDB2</code> vault (412 items, 404 logins, 3 SSH keys); <code>icloud_mirror</code> is OFF. MacBook (<code>100.123.2.114</code>) proxies all Axion, Flux &amp; SSH traffic with zero local secrets.</p>
           <span class="when">Amaterasu 4090 at 100.109.107.16:11434</span>
         </div>
 
         <div class="vital paper">
           <span class="legend">Tests &amp; Red-Team</span>
           <div class="head"><span class="big tab-num">17 pass</span><span class="pill ok">Audit Verified</span></div>
-          <p><code>14/14</code> Rust tests (<code>8 axion_vault</code> + <code>6 axiond</code>) + <code>3/3</code> <code>AxionKitTests</code> pass. Red-team checks confirm HMAC <code>401</code> / replay rejection, public AI IP block (<code>1.1.1.1</code>), zero-secret canary redaction, and <code>54</code> audit chain entries.</p>
+          <p><code>14/14</code> Rust tests (<code>8 axion_vault</code> + <code>6 axiond</code>) + <code>3/3</code> <code>AxionKitTests</code> pass. Red-team checks confirm HMAC <code>401</code> / replay rejection, public AI IP block (<code>1.1.1.1</code>), zero-secret canary redaction, and <code>58</code> audit chain entries.</p>
           <span class="when">Signed Axion.app (codesign strict OK)</span>
         </div>
 
         <div class="vital paper">
           <span class="legend">Next Up</span>
-          <div class="head"><span class="big">Hand Checks</span><span class="pill info">4 Ready</span></div>
-          <p>Unlock on MacBook to verify Flux zero-local autofill, run live Gemma 4 playbooks against the 412-item vault, re-pair iPhone <code>Izanagi</code> to Mac mini, and test remote SSH signing + Touch ID.</p>
-          <span class="when"><a href="#plan">Phase 3 below</a></span>
+          <div class="head"><span class="big">Hand Checks</span><span class="pill info">5 Open</span></div>
+          <p>Verify Flux autofill, run live Gemma 4 playbooks, re-pair <code>Izanagi</code> to mini, test SSH Touch ID, and confirm an off-box Mac mini backup. Optional v0.4 extras live in Backlog below.</p>
+          <span class="when"><a href="#plan">Phase 3 below</a> · <a href="#backlog">v0.4+ Backlog</a></span>
         </div>
       </section>
     </header>
@@ -513,7 +528,7 @@
             <text class="arch-txt" x="348" y="191">Strips passwords, TOTP, CVVs, private keys,</text>
             <text class="arch-txt" x="348" y="208">seeds &amp; notes; queues PendingActions</text>
             <text class="arch-txt" x="348" y="225">(10m TTL) for human Approve / Dismiss</text>
-            <text class="arch-txt" x="348" y="246">Optional iCloud AXIONSY2 mirror</text>
+            <text class="arch-txt" x="348" y="246">iCloud Mirror: OFF (direct Tailscale)</text>
 
             <!-- Connection Mac mini <-> Amaterasu -->
             <path class="arch-line-i" d="M 600 132 L 664 132" marker-end="url(#arrow-i)" marker-start="url(#arrow-i)"/>
@@ -553,7 +568,7 @@
         <div class="part-head">
           <span class="eyebrow kicker">Plan</span>
           <h2 class="display" id="plan-h">Run order</h2>
-          <p>Phases 1 and 2 are shipped and verified on both Macs and Windows. Phase 3 covers the 4 live hand checks remaining on your devices, followed by Phase 4 (v0.4 backlog).</p>
+          <p>Phases 1 and 2 are shipped and verified across both Macs and Windows. Phase 3 tracks the 4 live hand checks plus the Mac mini off-box backup safeguard. Optional future v0.4+ extras live in Backlog below.</p>
         </div>
         <div class="progress" aria-live="polite">
           <div class="label"><span id="progress-text">— done</span><span id="sync" class="sync">Loading…</span></div>
@@ -571,10 +586,25 @@
         <button type="button" class="filter-btn" data-filter="todo">Next / To do</button>
         <button type="button" class="filter-btn" data-filter="doing">In progress</button>
         <button type="button" class="filter-btn" data-filter="done">Done</button>
-        <button type="button" class="reset-btn" id="plan-reset" title="Restore snapshot from build 447ea36">Reset to snapshot</button>
+        <button type="button" class="reset-btn" id="plan-reset" title="Restore snapshot from build 5f84fd1">Reset to snapshot</button>
       </div>
       <div id="phases"></div>
-      <p class="plan-foot">Grounded in commit history through <code>447ea36</code> (Axion) &amp; <code>73e3e2c</code> (Flux) and live 22 Nov verification across <code>Tsukuyomi</code>, <code>Kagutsuchi</code>, and <code>Amaterasu</code>.</p>
+      <p class="plan-foot">Grounded in commit history through <code>5f84fd1</code> (Axion) &amp; <code>73e3e2c</code> (Flux) and live 22 Nov verification across <code>Tsukuyomi</code>, <code>Kagutsuchi</code>, and <code>Amaterasu</code>.</p>
+    </section>
+
+    <!-- BACKLOG -->
+    <section class="part" id="backlog" aria-labelledby="backlog-h">
+      <div class="part-head">
+        <span class="eyebrow kicker">Backlog · Optional v0.4+ Extras</span>
+        <h2 class="display" id="backlog-h">What's left after the plan</h2>
+        <p>Nice-to-have upgrades and known limits that aren't required for daily use. Filter by keyword below.</p>
+      </div>
+      <div class="cap-controls">
+        <input class="search" id="bl-filter" type="search" placeholder="Filter: try “passkeys”, “stream”, “iOS”, or “iCloud”" aria-label="Filter the backlog" autocomplete="off" spellcheck="false">
+        <span class="count-note" id="bl-count" aria-live="polite"></span>
+      </div>
+      <p class="empty" id="bl-empty" hidden>No backlog item matches that filter.</p>
+      <div class="bl-grid" id="bl-grid"></div>
     </section>
 
     <!-- AI CAPABILITIES EXPLORER -->
@@ -600,7 +630,7 @@
     <section class="part" id="shipped" aria-labelledby="shipped-h">
       <div class="part-head">
         <span class="eyebrow kicker">Shipped</span>
-        <h2 class="display" id="shipped-h">Build History (All 10 Commits)</h2>
+        <h2 class="display" id="shipped-h">Build History (All 11 Commits)</h2>
         <p>Every commit landed on Axion <code>origin/main</code> plus companion Flux bridge builds, newest within each milestone.</p>
       </div>
       <div class="days">
@@ -630,10 +660,12 @@
 
         <div class="day paper">
           <span class="legend">Local Gemma 4 Assistant</span>
-          <h3>Amaterasu + MCP Engine <span>Commit 10</span></h3>
+          <h3>Amaterasu + MCP Engine <span>Commits 10–11</span></h3>
           <ul>
             <li><code>447ea36</code><span>Tailscale-only Ollama client (<code>100.109.107.16:11434</code>) + Zero-Secret Redaction Engine + 12 tools, 7 resources, 7 playbooks + <code>axion ai</code> CLI + native <code>AssistantView</code></span></li>
+            <li><code>5f84fd1</code><span>Interactive Axion Status &amp; Plan dashboard in <code>docs/status-and-plan.html</code></span></li>
             <li><code>Windows</code><span>Scheduled task &amp; CGNAT firewall rule on Amaterasu serving <code>gemma4:12b-it-qat</code> &amp; <code>gemma4:26b</code> in RTX 4090 VRAM</span></li>
+            <li><code>Ops</code><span>Toggled <code>icloud_mirror</code> OFF on Mac mini and purged 549 iCloud Drive conflict copies</span></li>
           </ul>
         </div>
       </div>
@@ -681,7 +713,7 @@
           <thead><tr><th>Node / Path</th><th>Contents &amp; Mode</th></tr></thead>
           <tbody>
             <tr><td>Mac mini · <code>~/.axion/</code></td><td>Authoritative <code>vault.bin</code> (<code>AXIONDB2</code>), <code>keywrap.json</code> (Argon2id), <code>meta.json</code> (incl. AI config), <code>sync.json</code>, <code>audit.jsonl</code>, <code>backups/</code> (<code>0600</code>).</td></tr>
-            <tr><td>Mac mini · iCloud Drive</td><td>Optional encrypted <code>AXIONSY2</code> mirror (<code>icloud_mirror</code> currently <code>true</code> — toggle off in Sync &amp; Flux if unwanted on MacBook).</td></tr>
+            <tr><td>Mac mini · iCloud Drive</td><td>Disabled (<code>icloud_mirror: false</code>); <code>AxionVault/</code> removed from both Macs so zero blobs replicate to MacBook.</td></tr>
             <tr><td>MacBook · <code>~/.axion/</code></td><td>Only <code>bin/</code>, <code>sync.json</code> (<code>remote_url</code> + shared <code>sync_token</code>), <code>axiond.sock</code>, <code>agent.sock</code>, <code>axiond.log</code>. Zero vault or key files.</td></tr>
             <tr><td>MacBook · Flux Vault Dir</td><td><code>~/Library/Application Support/dev.flux.browser/vault/</code> is empty (zero <code>vault.bin</code>, zero <code>key.bin</code>).</td></tr>
             <tr><td>Windows · <code>.ollama/</code></td><td><code>serve-tailscale.ps1</code>, local GGUF/Safetensors models in <code>models\</code>, logs in <code>tailscale-server*.log</code>. Listening strictly on <code>100.109.107.16:11434</code>.</td></tr>
@@ -786,8 +818,8 @@
       ]
     },
     {
-      title: "Phase 3 · Live Hand Checks (MacBook, Flux, iPhone & SSH)",
-      sub: "End-to-end checks requiring your master password unlock or physical device confirmation",
+      title: "Phase 3 · Live Hand Checks & Operational Safeguard",
+      sub: "End-to-end checks on your devices plus off-box Mac mini backup protection",
       steps: [
         {
           id: "p3-unlock-flux", size: "S", you: true,
@@ -807,11 +839,11 @@
         },
         {
           id: "p3-ios-icloud", size: "S", you: true,
-          title: "Re-pair iPhone Izanagi to Mac mini & decide on iCloud Mirror",
-          why: "Mac mini is now the standalone authoritative vault server, and still has icloud_mirror enabled (which syncs an encrypted AXIONSY2 blob via iCloud Drive to MacBook).",
-          covers: ["In Axion -> Sync & Flux, scan pairing QR from MacBook/mini on Izanagi so it targets 100.97.247.34:4747 directly", "Optionally toggle Mirror encrypted bundle to iCloud Drive OFF for absolute zero-blob MacBook hygiene"],
-          done: "Izanagi syncs directly with Mac mini and your iCloud preference is set",
-          tags: ["decision", "Izanagi"]
+          title: "Re-pair iPhone Izanagi directly to Mac mini",
+          why: "icloud_mirror is now turned OFF and all 549 leftover iCloud Drive conflict copies were purged, leaving Mac mini (100.97.247.34:4747) as the standalone server.",
+          covers: ["In Axion -> Sync & Flux on Mac mini, display the pairing QR code", "Scan it on iPhone Izanagi if it was previously paired to MacBook so direct Tailscale sync targets 100.97.247.34:4747"],
+          done: "Izanagi syncs directly with Mac mini over Tailscale",
+          tags: ["hand check", "Izanagi"]
         },
         {
           id: "p3-ssh-sign", size: "S", you: true,
@@ -820,44 +852,14 @@
           covers: ["Run ~/.axion/bin/axion ssh-agent install-config (or set IdentityAgent ~/.axion/agent.sock)", "Run ssh mini true or git ls-remote and approve the local Touch ID prompt"],
           done: "SSH auth succeeds with Touch ID while private keys stay inside Mac mini RAM",
           tags: ["hand check", "SSH Agent"]
-        }
-      ]
-    },
-    {
-      title: "Phase 4 · v0.4 Roadmap & Polish",
-      sub: "Next enhancements once Phase 3 hand checks are settled",
-      steps: [
-        {
-          id: "p4-ai-stream", size: "M",
-          title: "Streaming tokens in AssistantView & axion ai ask + locked-vault hint polish",
-          why: "Currently Ollama uses stream: false (fast at ~4s on 12B, slower on 26B); also gemma4:12b-it-qat paused conservatively when seeing 'Vault state: LOCKED' even for unlocked-safe audit queries.",
-          covers: ["NDJSON streaming reader in crates/axiond/src/ai.rs + incremental RPC/UI updates", "Clarify system prompt so locked mode answers security/posture & audit queries cleanly without hesitating", "Add per-tool confirmation preferences and custom prompt args sheet in AssistantView"],
-          done: "tokens stream live into chat bubbles and locked queries always answer posture questions",
-          tags: ["ai.rs", "AssistantView.swift"]
         },
         {
-          id: "p4-ios-ai", size: "M",
-          title: "Axion AI tab in iOS Companion app (AxionIOS)",
-          why: "AxionIOS already connects over Tailscale with AxionPeerSync; adding HMAC-signed /v1/rpc AI chat lets you query your vault assistant from iPhone Izanagi.",
-          covers: ["Extend AxionPeerSync with signed POST /v1/rpc AI calls", "SwiftUI iOS Assistant view reusing AxionKit Ai* models", "Deploy to Izanagi via devicectl"],
-          done: "AxionIOS chats with Gemma 4 via Mac mini over Tailscale",
-          tags: ["apps/iOS", "AxionKit"]
-        },
-        {
-          id: "p4-passkeys", size: "L",
-          title: "Passkeys (WebAuthn / FIDO2) storage + Flux & ASAuthorization integration",
-          why: "Add native passkey credential items (RP ID, credential ID, COSE/P-256 private key) inside AXIONDB2 and surface them to Flux & iOS AutoFill.",
-          covers: ["New ItemPayload::Passkey variant in axion-vault with HKDF-protected keypair", "ASAccountAuthenticationModification / passkey provider in AxionAutoFill", "WebAuthn bridge hooks in Flux"],
-          done: "passkeys sync across mini/MacBook/iOS and sign browser challenges",
-          tags: ["axion-vault", "AxionAutoFill"]
-        },
-        {
-          id: "p4-backup", size: "S",
-          title: "Printable Emergency Kit PDF & launchd encrypted Mac mini backup rotation",
-          why: "Single-server architecture makes off-server recovery essential if Mac mini hardware fails while MacBook holds zero local copies.",
-          covers: ["Generate printable offline recovery card (vault ID + Argon2id verification + encrypted export instructions)", "Scheduled launchd job writing rolling AXIONVT1 encrypted snapshots to external/removable media"],
-          done: "automated snapshots rotate cleanly and restore test succeeds",
-          tags: ["recovery", "mini"]
+          id: "p3-backup", size: "S", you: true,
+          title: "Set up off-box encrypted backup for Mac mini",
+          why: "With zero local vault copies on MacBook and icloud_mirror disabled, Mac mini's SSD (plus Izanagi once paired) holds the sole AXIONDB2 vault.",
+          covers: ["Confirm Time Machine covers ~/.axion/ on Mac mini, or run periodic encrypted ~/.axion/bin/axion export off-box", "Test restoring one encrypted AXIONVT1 backup archive to verify master-password recovery"],
+          done: "at least one tested encrypted backup lives off Mac mini's internal SSD",
+          tags: ["safeguard", "mini"]
         }
       ]
     }
@@ -874,13 +876,10 @@
     "p3-ai-live": { state: "todo" },
     "p3-ios-icloud": { state: "todo" },
     "p3-ssh-sign": { state: "todo" },
-    "p4-ai-stream": { state: "todo" },
-    "p4-ios-ai": { state: "todo" },
-    "p4-passkeys": { state: "todo" },
-    "p4-backup": { state: "todo" }
+    "p3-backup": { state: "todo" }
   };
 
-  const STORAGE_KEY = "axion-status-plan-v1";
+  const STORAGE_KEY = "axion-status-plan-v2";
   const LABEL = { todo: "To do", doing: "In progress", done: "Done", skipped: "Skipped" };
   const statuses = {};
   let activeFilter = "all";
@@ -899,12 +898,12 @@
       if (v && LABEL[v.state]) statuses[k] = { ...v };
     }
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw = window.localStorage.getItem(STORAGE_KEY) || window.localStorage.getItem("axion-status-plan-v1");
       storageOk = true;
       if (raw) {
         const saved = JSON.parse(raw);
         for (const [k, v] of Object.entries(saved)) {
-          if (v && LABEL[v.state]) statuses[k] = v;
+          if (DEFAULT_STATUSES[k] && v && LABEL[v.state]) statuses[k] = v;
         }
       }
     } catch (_) {
@@ -1044,8 +1043,164 @@
   loadStatuses();
   renderPlan();
   document.getElementById("sync").textContent = storageOk
-    ? "Edits saved in localStorage (axion-status-plan-v1)"
+    ? "Edits saved in localStorage (axion-status-plan-v2)"
     : "Session-only edits";
+
+  // ── Backlog (Optional v0.4+ Extras & Known Limits) ──
+  const BACKLOG = [
+    {
+      legend: "Axion AI · Gemma 4 Polish",
+      intro: "Optional v0.4 enhancements on top of the working Amaterasu RTX 4090 assistant and 26 MCP-style capabilities.",
+      items: [
+        {
+          title: "Live token streaming in `AssistantView` & `axion ai ask`",
+          pill: "violet", tag: "v0.4",
+          text: "Add an NDJSON `stream: true` reader in `crates/axiond/src/ai.rs` with incremental chunk forwarding so tokens stream live into chat bubbles (especially noticeable when selecting `gemma4:26b`)."
+        },
+        {
+          title: "Axion AI tab in iOS Companion (`AxionIOS`)",
+          pill: "violet", tag: "v0.4",
+          text: "Extend `AxionPeerSync` with HMAC-signed `POST /v1/rpc` AI chat calls and build a native SwiftUI Assistant tab on iPhone `Izanagi` reusing `AxionKit` `Ai*` models."
+        },
+        {
+          title: "Locked-vault prompt tuning & custom playbook args",
+          pill: "info", tag: "Polish",
+          text: "Clarify system prompt instructions so `gemma4:12b-it-qat` answers locked-safe posture and audit queries cleanly without hesitating; add per-tool confirmation preferences and custom argument sheets in `AssistantView`."
+        },
+        {
+          title: "Local semantic vault search (`embeddinggemma`)",
+          pill: "muted", tag: "Optional",
+          text: "Index redacted item titles, domains, and tags locally using `embeddinggemma` (already pulled on `Amaterasu`) for fuzzy natural-language recall without ever exposing secrets."
+        },
+        {
+          title: "Rich Markdown tables & copyable code blocks",
+          pill: "muted", tag: "Polish",
+          text: "Render structured Markdown tables, collapsible JSON tool-execution traces, and one-click copyable CLI blocks inside `AssistantView` replies."
+        }
+      ]
+    },
+    {
+      legend: "Authentication & Passkeys",
+      intro: "Next-generation passwordless credentials and hardware-backed SSH extensions once daily login workflows settle.",
+      items: [
+        {
+          title: "Passkeys (WebAuthn / FIDO2) inside `AXIONDB2`",
+          pill: "violet", tag: "v0.4",
+          text: "Add `ItemPayload::Passkey` storing RP ID, credential ID, user handle, and HKDF-protected COSE/P-256 private keys inside `axion-vault` with full LWW multi-device sync."
+        },
+        {
+          title: "Flux & iOS `AxionAutoFill` passkey provider",
+          pill: "violet", tag: "v0.4",
+          text: "Wire `ASAccountAuthenticationModification` / passkey credential APIs in `AxionAutoFill` and WebAuthn challenge hooks inside `Flux.app`."
+        },
+        {
+          title: "SSH FIDO2 / user certificates & per-host TTL",
+          pill: "muted", tag: "Optional",
+          text: "Optional support for OpenSSH signed user certificates (`-cert-v01@openssh.com`) and configurable per-host Touch ID grace windows in `ssh_agent.rs`."
+        }
+      ]
+    },
+    {
+      legend: "Recovery & Sync Hygiene",
+      intro: "Automation extras and known edge-case limits around single-server hosting.",
+      items: [
+        {
+          title: "Digest-guarded iCloud Mirror (`peer.rs`)",
+          pill: "warn", tag: "Known limit",
+          text: "`icloud_mirror` is currently OFF after purging 549 macOS `bird` conflict copies. Before ever re-enabling it, skip `write_secret_atomic` in `peer.rs` whenever the vault digest is unchanged."
+        },
+        {
+          title: "Printable Emergency Kit PDF",
+          pill: "info", tag: "Recovery",
+          text: "Generate an offline recovery card containing vault ID, Argon2id key verification fingerprint, Tailscale peer topology, and step-by-step `AXIONVT1` restore commands."
+        },
+        {
+          title: "Automated off-box snapshot rotation (`launchd`)",
+          pill: "info", tag: "Recovery",
+          text: "Scheduled Mac mini `launchd` job writing rolling encrypted `AXIONVT1` snapshots to external or NAS storage with automated verification checks."
+        }
+      ]
+    },
+    {
+      legend: "Multi-Device & Client Extras",
+      intro: "Optional convenience clients across desktop platforms once core Apple/Tailscale use is settled.",
+      items: [
+        {
+          title: "Windows thin-client CLI on `Amaterasu`",
+          pill: "muted", tag: "Optional",
+          text: "Cross-compile `axion` / `axiond --remote` for Windows targeting Mac mini (`100.97.247.34:4747`) over Tailscale so scripts on `Amaterasu` can fetch TOTP codes or run `axion ai`."
+        },
+        {
+          title: "macOS menu-bar quick popover",
+          pill: "muted", tag: "Optional",
+          text: "Lightweight status-bar utility for instant TOTP copy, quick vault lock, and one-line Gemma 4 prompts without switching spaces."
+        },
+        {
+          title: "Notarized Developer ID release pipeline",
+          pill: "muted", tag: "Later",
+          text: "Automated universal `.dmg` code-signing and Apple notarization workflow if Axion is ever distributed beyond personal Tailscale devices."
+        }
+      ]
+    }
+  ];
+
+  function appendInlineCode(parent, str) {
+    const parts = str.split("`");
+    for (let i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      parent.append(i % 2 === 1 ? el("code", null, parts[i]) : document.createTextNode(parts[i]));
+    }
+  }
+
+  function buildBacklog() {
+    const grid = document.getElementById("bl-grid");
+    grid.textContent = "";
+    for (const grp of BACKLOG) {
+      const cell = el("div", "bl-cell");
+      const card = el("div", "bl-group paper");
+      card.append(el("span", "legend", grp.legend));
+      const intro = el("p", "bl-intro");
+      appendInlineCode(intro, grp.intro);
+      card.append(intro);
+      const list = el("ul", "bl-list");
+      for (const item of grp.items) {
+        const li = el("li", "bl-item");
+        const head = el("div", "bl-head");
+        const h5 = el("h5");
+        appendInlineCode(h5, item.title);
+        head.append(h5, el("span", "pill " + item.pill, item.tag));
+        const p = el("p", "bl-text");
+        appendInlineCode(p, item.text);
+        li.append(head, p);
+        li.dataset.text = `${grp.legend} ${grp.intro} ${item.tag} ${item.title} ${item.text}`.replace(/`/g, "").toLowerCase();
+        list.append(li);
+      }
+      card.append(list);
+      cell.append(card);
+      grid.append(cell);
+    }
+    filterBacklog("");
+  }
+
+  function filterBacklog(q) {
+    q = q.trim().toLowerCase();
+    let shown = 0;
+    for (const cell of document.querySelectorAll("#bl-grid .bl-cell")) {
+      let any = false;
+      for (const li of cell.querySelectorAll(".bl-item")) {
+        const hit = !q || li.dataset.text.includes(q);
+        li.hidden = !hit;
+        li.classList.toggle("firstv", hit && !any);
+        if (hit) { any = true; shown += 1; }
+      }
+      cell.hidden = !any;
+    }
+    document.getElementById("bl-empty").hidden = shown > 0;
+    document.getElementById("bl-count").textContent = q ? `${shown} match${shown === 1 ? "" : "es"}` : `${shown} items`;
+  }
+
+  buildBacklog();
+  document.getElementById("bl-filter").addEventListener("input", e => filterBacklog(e.target.value));
 
   // ── AI Capabilities Catalog (exact parity with crates/axiond/src/ai.rs) ──
   const CAPS = [
@@ -1213,7 +1368,7 @@
       }
     }
   }, { rootMargin: "-36% 0px -56% 0px" });
-  for (const id of ["architecture", "plan", "capabilities", "shipped", "guide", "cheatsheet"]) {
+  for (const id of ["architecture", "plan", "backlog", "capabilities", "shipped", "guide", "cheatsheet"]) {
     const sec = document.getElementById(id);
     if (sec) observer.observe(sec);
   }
